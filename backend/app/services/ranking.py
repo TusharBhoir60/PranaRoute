@@ -244,6 +244,112 @@ class RankingService:
         # In reality, would re-rank excluding current facility
         return None
 
+    async def get_next_alternate(
+        self,
+        incident_id: UUID,
+        exclude_facility_id: UUID,
+        data: RankRequest,
+        actor: User,
+    ) -> tuple[Facility, dict, RankedFacility] | None:
+        """Get the next best alternate facility excluding the given one.
+
+        Returns (facility, route, ranked_facility) or None if no alternate exists.
+        """
+        incident = await self.incident_repo.lock_incident(incident_id)
+        if not incident:
+            return None
+
+        if incident.state_version != data.expected_state_version:
+            raise StaleVersionError()
+
+        if not incident.clinical_payload:
+            return None
+
+        pathway_code = incident.clinical_payload.pathway_code
+
+        # Get eligible facilities
+        stabilization_required = pathway_code in ("STEMI_SUSPECTED", "STROKE_SUSPECTED")
+        facilities = await self.facility_repo.list_eligible_for_pathway(
+            pathway_code, stabilization_required
+        )
+
+        # Filter out the excluded facility
+        facilities = [f for f in facilities if f.id != exclude_facility_id]
+        if not facilities:
+            return None
+
+        # Get server time for forecast
+        server_time = await get_server_time_utc(self.session)
+
+        # Rank each facility
+        ranked = []
+
+        for facility in facilities:
+            # Check capability gate
+            capability_check = await self._check_capability(facility, pathway_code)
+            if not capability_check.eligible:
+                continue
+
+            # Get route (fixture for now)
+            route = await self._get_fixture_route(incident.location_ref, facility)
+            if not route:
+                continue
+
+            # Calculate readiness forecast
+            resource_type = self._get_required_resource(pathway_code)
+            p_arrival, quality, observed_at, source = await self.readiness_repo.calculate_p_arrival(
+                facility.id, resource_type, route["travel_minutes"], server_time
+            )
+
+            # Calculate ETT
+            door_minutes = 3  # Fixed for MVP
+            fallback = await self._get_fallback(facility, pathway_code, incident_id)
+
+            success_min, failure_min, ett_min, has_fallback = calculate_ett(
+                travel_minutes=route["travel_minutes"],
+                door_minutes=door_minutes,
+                p_arrival=p_arrival,
+                fallback_travel_minutes=fallback["travel_minutes"] if fallback else None,
+                fallback_door_minutes=fallback["door_minutes"] if fallback else None,
+            )
+
+            ranked_facility = RankedFacility(
+                facility_id=facility.id,
+                facility_name=facility.display_name,
+                travel_minutes=route["travel_minutes"],
+                travel_distance_meters=route["distance_meters"],
+                route_geometry_ref=route.get("geometry_ref"),
+                route_source=route["source"],
+                route_observed_at=route["observed_at"],
+                data_quality=quality,
+                p_arrival=round(p_arrival, 3),
+                door_minutes=door_minutes,
+                success_minutes=success_min,
+                failure_minutes=failure_min,
+                ett_minutes=ett_min,
+                fallback_facility_id=fallback["facility_id"] if fallback else None,
+                status="ALTERNATE",
+                exclusion_codes=[],
+                policy_version="v4",
+                ruleset_version="v4",
+            )
+
+            ranked.append((facility, route, ranked_facility))
+
+        if not ranked:
+            return None
+
+        # Sort by ETT (deterministic tie-breaking)
+        ranked.sort(
+            key=lambda x: (
+                x[2].ett_minutes if x[2].ett_minutes is not None else float("inf"),
+                x[2].travel_minutes,
+                str(x[2].facility_id),
+            )
+        )
+
+        return ranked[0]
+
 
 class CapabilityCheck:
     def __init__(self, eligible: bool, exclusion_codes: list[str]):

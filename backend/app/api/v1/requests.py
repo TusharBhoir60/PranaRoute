@@ -12,6 +12,7 @@ from app.core.errors import ForbiddenError
 from app.models.user import User
 from app.repositories.base import BaseRepository
 from app.schemas.request import (
+    AlternateOfferAcceptRequest,
     RequestAcceptRequest,
     RequestCreate,
     RequestRejectRequest,
@@ -97,3 +98,27 @@ async def reject_request(
     service = CoordinationService(db)
     req = await service.reject_request(request_id, data, current_user, idempotency_key)
     return RequestResponse.model_validate(req)
+
+
+@router.post("/requests/{request_id}/accept-alternate", response_model=dict)
+async def accept_alternate_offer(
+    request_id: UUID,
+    data: AlternateOfferAcceptRequest,
+    request: Request,
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Accept alternate offer (crew).
+
+    Converts the alternate offer to a selected request, creates a hold,
+    and updates the destination revision. Only the crew can accept.
+    """
+    check_permission(current_user, "incident:destination")
+    await require_object_permission(
+        db, current_user, "incident:destination", "incident", request_id
+    )
+
+    service = CoordinationService(db)
+    response = await service.accept_alternate_offer(request_id, data, current_user, idempotency_key)
+    return response
