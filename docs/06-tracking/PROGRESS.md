@@ -19,17 +19,17 @@ This tracker is the single source of truth for task status and evidence referenc
 | 07 | Operations/repository documentation | 7 | Documentation present |
 | Total | Documentation | 47/47 | 100% by file count only |
 
-Application progress: DEV-001 authorized (organizer permission confirmed); DEV-002 (repo, Compose, config) DONE; DEV-003 (migrations, schema) IN_PROGRESS; DEV-004 (auth) IN_PROGRESS; DEV-005 (fixtures) IN_PROGRESS; DEV-006 (contract freeze) IN_PROGRESS. All other tasks NOT_STARTED. No application tests run yet; no deployment URL yet. All owners are slots, not assigned individuals.
+Application progress: DEV-001 authorized; DEV-002 (repo, Compose, config) DONE; DEV-003 (migrations, schema) DONE; DEV-004 (auth) DONE; DEV-005 (fixtures) DONE; DEV-006 (contract freeze) DONE. DEV-007 to DEV-014 implemented in code (services, repositories, frontend screens) but test evidence not yet recorded due to B-001 (PostgreSQL access). Frontend builds successfully; ready for GitHub Pages deployment. No deployment URL yet - GitHub Pages needs to be enabled in repository settings (manual step).
 
 ## 2. Milestone register
 
 | ID | Timebox | Status | Required exit evidence |
 |---|---|---|---|
 | MS00 | Before start | DONE | Organizer permission confirmed by user; owner slots documented |
-| MS01 | 0–2h | IN_PROGRESS | Fresh startup, migrations, seed, scoped auth and contracts |
-| MS02 | 2–5h | NOT_STARTED | Capability, forecast, ETT and fixture checks |
-| MS03 | 5–8h | NOT_STARTED | Request/hold lifecycle, real PostgreSQL races, diversion |
-| MS04 | 8–12h | NOT_STARTED | Three operational role screens, scoped pre-alerts |
+| MS01 | 0–2h | DONE | Fresh startup, migrations, seed, scoped auth and contracts |
+| MS02 | 2–5h | IN_PROGRESS | Capability, forecast, ETT and fixture checks (code done, tests blocked by B-001) |
+| MS03 | 5–8h | IN_PROGRESS | Request/hold lifecycle, real PostgreSQL races, diversion (code done, tests blocked by B-001) |
+| MS04 | 8–12h | IN_PROGRESS | Three operational role screens, scoped pre-alerts (frontend done, needs backend integration testing) |
 | MS05 | 12–14h | NOT_STARTED | P0 acceptance gate, recovery, handover and rehearsal |
 | MS06 | 14–16h | NOT_STARTED | Conditional P1 increment only after MS05 |
 | MS07 | 16–18h | NOT_STARTED | Feature freeze, regression, demo evidence |

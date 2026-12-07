@@ -14,6 +14,6 @@
 | Next authorized action | Create PR from chore/bootstrap-ci to main; run CI; then create feature branches for DEV-007+ |
 | Submission URL | NOT_DEPLOYED |
 | Release mode | fixture-only (synthetic demo) |
-| Critical blockers | None; hosting account/credentials not yet established |
+| Critical blockers | B-001: PostgreSQL superuser access needed to create test database and run backend tests. Tests written but unexecuted. Hosting account/credentials not yet established for public URL. |
 
 At every coherent checkpoint update with timestamp, DEV/MS and work package IDs, actual branch and SHA, PR URLs, CI run/check results, executed commands + exit statuses, remaining issues, next dependency-ready task, and deployment URL/source SHA/verification details if available. Never include access tokens, cookies or passwords. Keep PROGRESS, HANDOFF, DECISIONS, ISSUES and SESSION_LOG consistent. Record a commit's SHA in a subsequent checkpoint or PR body, not as its own self-referential hash. On restart inspect actual Git state/PRs, compare to checkpoint, reconcile drift, resume without recreating finished work. Before context limits, save and push permitted changes and record any incomplete work honestly.
