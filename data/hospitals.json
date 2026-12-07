@@ -1,0 +1,160 @@
+{
+  "scenario": "default",
+  "version": "1.0",
+  "synthetic": true,
+  "description": "Eight synthetic Mumbai-area hospital facilities for PranaRoute demo. All data is simulated.",
+  "facilities": [
+    {
+      "fixture_key": "HOSP_001",
+      "display_name": "City Cardiac Center",
+      "lat": 19.0760,
+      "lon": 72.8777,
+      "stabilization_status": "CAPABLE",
+      "simulated": true,
+      "capabilities": [
+        { "service_code": "CATH_LAB", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "service_code": "STROKE_UNIT", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "service_code": "CT_SCANNER", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 }
+      ],
+      "resource_capacities": [
+        { "resource_type": "CATH_LAB_SLOT", "staffed_free_count": 2, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "MONITORED_BED", "staffed_free_count": 5, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "RECEIVING_BAY", "staffed_free_count": 3, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "STROKE_BED", "staffed_free_count": 3, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 }
+      ]
+    },
+    {
+      "fixture_key": "HOSP_002",
+      "display_name": "Metro Heart Institute",
+      "lat": 19.1197,
+      "lon": 72.9056,
+      "stabilization_status": "CAPABLE",
+      "simulated": true,
+      "capabilities": [
+        { "service_code": "CATH_LAB", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "service_code": "STROKE_UNIT", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "service_code": "CT_SCANNER", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 }
+      ],
+      "resource_capacities": [
+        { "resource_type": "CATH_LAB_SLOT", "staffed_free_count": 1, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "MONITORED_BED", "staffed_free_count": 4, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "RECEIVING_BAY", "staffed_free_count": 2, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "STROKE_BED", "staffed_free_count": 2, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 }
+      ]
+    },
+    {
+      "fixture_key": "HOSP_003",
+      "display_name": "Apollo Hospitals Navi Mumbai",
+      "lat": 19.0330,
+      "lon": 73.0297,
+      "stabilization_status": "CAPABLE",
+      "simulated": true,
+      "capabilities": [
+        { "service_code": "CATH_LAB", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "service_code": "STROKE_UNIT", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "service_code": "CT_SCANNER", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 }
+      ],
+      "resource_capacities": [
+        { "resource_type": "CATH_LAB_SLOT", "staffed_free_count": 2, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "MONITORED_BED", "staffed_free_count": 6, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "RECEIVING_BAY", "staffed_free_count": 4, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "STROKE_BED", "staffed_free_count": 4, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 }
+      ]
+    },
+    {
+      "fixture_key": "HOSP_004",
+      "display_name": "Fortis Hospital Mulund",
+      "lat": 19.1667,
+      "lon": 72.9500,
+      "stabilization_status": "CAPABLE",
+      "simulated": true,
+      "capabilities": [
+        { "service_code": "CATH_LAB", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "service_code": "STROKE_UNIT", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "service_code": "CT_SCANNER", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 }
+      ],
+      "resource_capacities": [
+        { "resource_type": "CATH_LAB_SLOT", "staffed_free_count": 1, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "MONITORED_BED", "staffed_free_count": 3, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "RECEIVING_BAY", "staffed_free_count": 2, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "STROKE_BED", "staffed_free_count": 2, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 }
+      ]
+    },
+    {
+      "fixture_key": "HOSP_005",
+      "display_name": "Kokilaben Hospital",
+      "lat": 19.1075,
+      "lon": 72.8250,
+      "stabilization_status": "NOT_CAPABLE",
+      "simulated": true,
+      "capabilities": [
+        { "service_code": "CATH_LAB", "exists_status": "NOT_EXISTS", "staffed_status": "NOT_STAFFED", "equipment_status": "UNAVAILABLE", "operational_status": "CLOSED", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "service_code": "STROKE_UNIT", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "service_code": "CT_SCANNER", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 }
+      ],
+      "resource_capacities": [
+        { "resource_type": "CATH_LAB_SLOT", "staffed_free_count": 0, "operational_status": "CLOSED", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "MONITORED_BED", "staffed_free_count": 4, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "RECEIVING_BAY", "staffed_free_count": 3, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "STROKE_BED", "staffed_free_count": 3, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 }
+      ]
+    },
+    {
+      "fixture_key": "HOSP_006",
+      "display_name": "Nanavati Hospital",
+      "lat": 19.1000,
+      "lon": 72.8300,
+      "stabilization_status": "CAPABLE",
+      "simulated": true,
+      "capabilities": [
+        { "service_code": "CATH_LAB", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "service_code": "STROKE_UNIT", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "service_code": "CT_SCANNER", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 }
+      ],
+      "resource_capacities": [
+        { "resource_type": "CATH_LAB_SLOT", "staffed_free_count": 1, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "MONITORED_BED", "staffed_free_count": 5, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "RECEIVING_BAY", "staffed_free_count": 2, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "STROKE_BED", "staffed_free_count": 3, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 }
+      ]
+    },
+    {
+      "fixture_key": "HOSP_007",
+      "display_name": "Lilavati Hospital",
+      "lat": 19.0500,
+      "lon": 72.8200,
+      "stabilization_status": "NOT_CAPABLE",
+      "simulated": true,
+      "capabilities": [
+        { "service_code": "CATH_LAB", "exists_status": "NOT_EXISTS", "staffed_status": "NOT_STAFFED", "equipment_status": "UNAVAILABLE", "operational_status": "CLOSED", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "service_code": "STROKE_UNIT", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "service_code": "CT_SCANNER", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 }
+      ],
+      "resource_capacities": [
+        { "resource_type": "CATH_LAB_SLOT", "staffed_free_count": 0, "operational_status": "CLOSED", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "MONITORED_BED", "staffed_free_count": 2, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "RECEIVING_BAY", "staffed_free_count": 2, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "STROKE_BED", "staffed_free_count": 2, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 }
+      ]
+    },
+    {
+      "fixture_key": "HOSP_008",
+      "display_name": "Hinduja Hospital",
+      "lat": 19.0400,
+      "lon": 72.8400,
+      "stabilization_status": "CAPABLE",
+      "simulated": true,
+      "capabilities": [
+        { "service_code": "CATH_LAB", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "service_code": "STROKE_UNIT", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "service_code": "CT_SCANNER", "exists_status": "EXISTS", "staffed_status": "STAFFED", "equipment_status": "AVAILABLE", "operational_status": "OPEN", "source": "STAFF_PULSE", "observed_at": "2026-12-07T09:00:00Z", "version": 1 }
+      ],
+      "resource_capacities": [
+        { "resource_type": "CATH_LAB_SLOT", "staffed_free_count": 1, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "MONITORED_BED", "staffed_free_count": 4, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "RECEIVING_BAY", "staffed_free_count": 3, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 },
+        { "resource_type": "STROKE_BED", "staffed_free_count": 3, "operational_status": "OPEN", "observed_at": "2026-12-07T09:00:00Z", "version": 1 }
+      ]
+    }
+  ]
+}

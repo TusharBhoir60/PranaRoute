@@ -38,7 +38,10 @@ Thumbs.db
 docker-compose.override.yml
 
 # Database volumes and logs
-data/
+# NOTE: only the repository-root runtime directory is ignored. The synthetic
+# fixture data in `data/` and `apps/web/src/data/` is source and must be
+# tracked, otherwise CI and deployments are missing required fixtures.
+/data/runtime/
 *.db
 *.sqlite
 logs/

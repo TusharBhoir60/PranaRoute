@@ -1,0 +1,44 @@
+{
+  "scenario": "default",
+  "version": "1.0",
+  "synthetic": true,
+  "description": "Default synthetic scenario for PranaRoute demo. Suspected STEMI pathway with two competing ambulances.",
+  "pathway": "STEMI_SUSPECTED",
+  "acuity": "RED",
+  "incidents": [
+    {
+      "incident_id": "incident_001",
+      "crew": "Ambulance 101",
+      "location": "Andheri Station, Mumbai",
+      "pathway_code": "STEMI_SUSPECTED",
+      "acuity_code": "RED",
+      "fmc_at": "2026-12-07T09:00:00Z",
+      "state": "CREATED"
+    },
+    {
+      "incident_id": "incident_002",
+      "crew": "Ambulance 102",
+      "location": "Bandra Station, Mumbai",
+      "pathway_code": "STEMI_SUSPECTED",
+      "acuity_code": "RED",
+      "fmc_at": "2026-12-07T09:05:00Z",
+      "state": "CREATED"
+    }
+  ],
+  "competition_scenario": {
+    "description": "Two crews compete for one CATH_LAB_SLOT bundle at City Cardiac Center (HOSP_001)",
+    "facility": "HOSP_001",
+    "resource": "CATH_LAB_SLOT",
+    "available_units": 1,
+    "expected_outcome": "Exactly one active hold; second request gets CAPACITY_CONFLICT"
+  },
+  "timeout_scenario": {
+    "description": "Hospital does not respond within 60 seconds; request times out",
+    "request_timeout_seconds": 60,
+    "expected_outcome": "Request transitions to TIMED_OUT; fallback offer may be sent"
+  },
+  "diversion_scenario": {
+    "description": "Safety diversion without software hold",
+    "expected_outcome": "Crew can change destination immediately; no hold required"
+  }
+}
