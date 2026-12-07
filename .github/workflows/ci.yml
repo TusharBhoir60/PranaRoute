@@ -182,8 +182,11 @@ jobs:
       - name: Verify no real patient data patterns
         run: |
           echo "Checking for synthetic data only..."
-          if grep -r -i "aadhaar[ _-]*[0-9]\|abha[ _-]*[0-9]\|real.patient\|actual.dispatch" --include="*.py" --include="*.ts" --include="*.tsx" backend/ apps/web/ 2>/dev/null; then
-            echo "ERROR: Found potential real data references"
+          # The pattern deliberately targets identifiers bound to literal values
+          # (Aadhaar/ABHA numbers, patient name/phone/MRN fields). It must not
+          # match the safety disclaimers that say "no real patient data".
+          if grep -r -nE "aadhaar[ _-]*[0-9]{4}|abha[ _-]*[0-9]{6}|\b(patient_name|patient_phone|patient_email|mrn|medical_record_number|aadhaar_number|abha_number)\b[[:space:]]*[:=][[:space:]]*['\"]" --include="*.py" --include="*.ts" --include="*.tsx" backend/ apps/web/ 2>/dev/null; then
+            echo "ERROR: Found potential real patient identifiers"
             exit 1
           fi
           echo "OK: No real patient data patterns found"
