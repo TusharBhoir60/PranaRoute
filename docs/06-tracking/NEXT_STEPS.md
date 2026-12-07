@@ -1,6 +1,6 @@
 # PranaRoute — Immediate continuation plan
 
-**Version:** 1.1 | **Date:** 2026-12-07 | **Status:** Initial tracking baseline; application implementation unverified.
+**Version:** 1.2 | **Date:** 2026-12-08 | **Status:** Backend lifecycle and authorization repaired and green; next work is the frontend/backend integration, recovery and deployment.
 
 **Authority:** [MASTER_PLAN](../01-planning/MASTER_PLAN.md), [TASKS](../03-development/TASKS.md), [ROADMAP](../03-development/ROADMAP.md), [ACCEPTANCE_CRITERIA](../04-quality/ACCEPTANCE_CRITERIA.md). Synthetic demonstration only. Tracking conventions and new identifiers are proposed for team review.
 
@@ -10,72 +10,51 @@ Use [MASTER_PROMPT](../07-ai-context/MASTER_PROMPT.md) and [EXECUTION_STATE](../
 
 ## 1. Current checkpoint
 
-All seven original documentation archives have been merged and 47 distinct Markdown paths verified; the autonomous launch adds seven files. The next engineering gate is MS00 / DEV-001. Its acceptance is blocked on unverified organizer authorization and ownership (I-001/I-002); planning and clarification are the next actions. No application code or tests have been verified. DEV-002 must not begin until the gate is accepted. See [PROGRESS](PROGRESS.md) for canonical state.
+The backend now runs against real PostgreSQL 16 with 39 passing tests, CI is green on `main` after PR #1, and the request/hold/handover lifecycle plus the API object authorization were repaired on `fix/backend-correctness` (commits `ecad5b5`, `b4a9d76`, pushed for review). The remaining P0 gap is the integration layer: the frontend still runs on fixtures, the backend has no snapshot/poll recovery (T11), no alternate offers (T09), no fixture routing closure (T13), and there is no deployment URL. See [PROGRESS](PROGRESS.md) for canonical state and [ISSUES](ISSUES.md) for the open defect list (D-013 to D-017).
 
-## 2. MS00 evidence collection checklist
+## 2. Next work packets, in order
 
-Complete with actual evidence, not assumptions. Record the relevant decision/issue IDs in DECISIONS and ISSUES.
+| Order | Work | Acceptance / gate |
+|---|---|---|
+| 1 | Review and merge `fix/backend-correctness` | PR #2 green in CI, second pair of eyes on the capacity and authorization changes (D-017) |
+| 2 | Frontend: separate fixture preview from backend-connected mode; remove the silent fallback on failed mutations (D-013) | No backend failure can look like a success; `npm run lint`, `tsc`, `vitest`, `build` green |
+| 3 | Backend: incident snapshot endpoint and polling recovery, then WebSocket (DEV-026, D-014) | T11: disconnect, gap, resnapshot, reconnect without a false live hold |
+| 4 | Backend: alternate offer on timeout/reject without a destination change (DEV-015/019, D-015) | T09: the crew destination revision never changes on its own |
+| 5 | Backend: fixture routing with closure and unavailable results (DEV-010, D-015) | T13 |
+| 6 | Backend: hold window uses the route ETA instead of the hard-coded 15 minutes (D-016) | Renew and release use the real ETA |
+| 7 | Deployment: Vercel (web), Render (api), Supabase PostgreSQL, environment templates, health and readiness, CORS, WebSocket, smoke test, rollback note | A verified public URL, recorded in EXECUTION_STATE and PROGRESS |
+| 8 | P0 acceptance run: T01–T09, forced T10, T11–T14 with evidence | DEV-028, MS05 gate |
+| 9 | P1 increments only after MS05 passes | DEV-029–032, then DEV-033 freeze |
+
+## 3. Review checklist for the open backend branch
+
+- Confirm the capacity contract still holds: the confirmed free count is decremented only at handover, `allocatable = max(0, free - active unexpired hold units)` is derived at read time, and expiry correctness does not depend on a sweeper.
+- Confirm the lock order is incident → request/hold → sorted capacity rows in every writer, and that no capacity writer locks an incident.
+- Confirm a hospital can only accept, renew and release at its own facility, and a crew only its own incidents.
+- Confirm the handover never fakes a consumption: CONSUMED, RECONCILED or UNRECONCILED, never a silent decrement.
+
+## 4. Evidence checklist for the next sessions
 
 | Evidence | Required input | State |
 |---|---|---|
 | DEC-001 / I-001 | Organizer rule or written clarification; permitted scope and timing | Pending |
 | DEC-002 / I-002 | Named owners and backups for A–D; migration and contract owner | Pending |
-| DEC-003 / I-003 | Actual OS, Git, Docker/Compose, Python, Node and npm versions; disk/memory availability | Pending |
+| DEC-003 / I-003 | Actual OS, Git, Docker/Compose, Python, Node and npm versions; disk/memory availability | Recorded in the CI workflow; local versions logged per session |
 | DEC-004 / I-004 | Synthetic-only ruleset and fixture review; no clinical protocol approval implied | Pending |
-| DEC-005/006 | Auth and contract review owners; schedule freeze before dependent implementation | Pending |
+| DEC-005/006 | Auth and contract review owners; schedule freeze before dependent implementation | Lock order frozen in code; CSRF contract still open (I-005) |
 
-Read-only local checks (run on each development machine; record failures as well as successes):
-
-```sh
-git --version
-docker version
-docker compose version
-python --version
-node --version
-npm --version
-```
-
-If an existing repository is available, inspect `git status --short --branch` and `git log -1 --oneline` from its root. Preserve existing work; do not initialize a nested repository, overwrite user files, or push without authorization. The integrated archive is documentation only, not a live repository.
-
-## 3. First engineering work packet — DEV-001 / MS00
-
-**Mode:** planning/review only until organizer permits implementation. **Owner:** all; designate a coordinator. **Dependencies:** none in task graph; actual event and team context required. **Output:** documented authorization, owner matrix and unresolved-decision checklist, with review evidence. **Acceptance:** C10/C14 satisfied for the permitted scope; DEC-001/002 and I-001/002 resolved or remaining blockers clearly recorded.
-
-1. Verify organizer rules and exactly which pre-build work is allowed. If unclear, request organizer clarification; do not implement application code.
-2. Confirm A (backend/data), B (ranking/routes/fixtures), C (crew/dispatch UI), D (hospital UI/integration/tests), and backups. For three developers, cut simulator UI and full routing first. Assign shared migration/DTO/event owner.
-3. Review v4, ADR-01–09, constraints, T01–15 and pending decision register. Record disagreements with impact and reviewer; do not silently resolve clinical or safety choices.
-4. Review actual development machines, tools and dependency compatibility when available. Confirm synthetic fixture rule version and schedule contract freeze. Never use real patient data to test.
-5. Update PROGRESS, DECISIONS, ISSUES, SESSION_LOG and HANDOFF as applicable. If DEV-001 is accepted, advance to DEV-002; otherwise mark BLOCKED with evidence and smallest next action.
-
-## 4. First authorized build sequence
-
-| Order | Work | Gate / dependencies |
-|---|---|---|
-| 1 | DEV-002 environment/repository scaffold | DEV-001 accepted; pins and service choices reviewed |
-| 2 | DEV-003 migration foundation and DEV-006 contract freeze | DEV-002; shared owner and review |
-| 3 | DEV-004 auth and DEV-005 synthetic seed | DEV-003; auth and fixture decisions resolved |
-| 4 | DEV-007/008 mock role UIs | DEV-006; clear mock labels |
-| 5 | DEV-009–014 incident, readiness, route and ranking | Follow TASKS dependency order, T01–03/T13 |
-| 6 | DEV-015–020 request, allocation, fallback and events | Review finite cap, offers, lock protocol, reconciliation; T04–10 |
-| 7 | DEV-021–028 integration, handover, recovery, privacy and acceptance | MS05 P0 gate; all required tests |
-| 8 | DEV-029–032 optional increments then DEV-033 freeze | P0 passed; optional work only if time remains |
-
-The table is a work-packet summary, not a replacement for exact dependencies in TASKS. DEV-020 may progress in parallel after its prerequisites; every state-changing service must integrate transactional outbox before gate. Never parallelize conflicting migrations or contract edits without designated ownership.
-
-## 5. Ready-to-use agent task prompt
+## 5. Agent task prompt for the next packet
 
 ```text
-Mode: PLAN/REVIEW. Read AGENTS.md, docs/01-planning/MASTER_PLAN.md,
-docs/03-development/TASKS.md, docs/06-tracking/{PROGRESS,DECISIONS,ISSUES,NEXT_STEPS}.md.
-Work only on DEV-001 / MS00. Do not modify application code.
-Identify organizer authorization evidence, owner gaps, dependency/tooling checks,
-contract decisions and acceptance evidence. Distinguish facts from proposals.
-Do not invent approvals, model availability, clinical protocols or test results.
-Return a bounded checklist, unresolved decisions, issue references and next task
-eligibility. Update tracking only with confirmed evidence; preserve user edits.
+Mode: BUILD. Read AGENTS.md, docs/01-planning/MASTER_PLAN.md,
+docs/03-development/TASKS.md, docs/06-tracking/{PROGRESS,DECISUES,ISSUES,NEXT_STEPS}.md
+and the open issue list in ISSUES.md.
+Work only on the work packet named above. Keep the branch scoped, add tests that
+fail without the change, run them against real PostgreSQL 16, and update the
+tracking documents with the exact commands and outcomes.
+Do not invent approvals, clinical protocols, test results or a deployment URL.
+Never turn a failed backend mutation into a simulated success.
 ```
-
-For subsequent build packets use [PROMPT_LIBRARY](../07-ai-context/PROMPT_LIBRARY.md) and [IMPLEMENTATION_PLAN](../03-development/IMPLEMENTATION_PLAN.md). P0 tests and authorized workflow take precedence over visual polish or optional routing/simulation.
 
 ## Revision history
 
@@ -83,3 +62,4 @@ For subsequent build packets use [PROMPT_LIBRARY](../07-ai-context/PROMPT_LIBRAR
 |---|---|---|
 | 1.0 | 2026-12-07 | Initial Batch 06 tracking baseline |
 | 1.1 | 2026-12-07 | All batches integrated; resume at DEV-001 with evidence checklist |
+| 1.2 | 2026-12-08 | Backend green and lifecycle repaired; resume with the frontend integration, recovery, fixture routing and deployment packets |

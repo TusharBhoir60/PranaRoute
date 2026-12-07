@@ -1,6 +1,6 @@
 # PranaRoute — Development session history
 
-**Version:** 1.1 | **Date:** 2026-12-07 | **Status:** Initial tracking baseline; application implementation unverified.
+**Version:** 1.2 | **Date:** 2026-12-08 | **Status:** Application sessions S-009 and S-010 recorded with real command evidence.
 
 **Authority:** [MASTER_PLAN](../01-planning/MASTER_PLAN.md), [TASKS](../03-development/TASKS.md), [ROADMAP](../03-development/ROADMAP.md), [ACCEPTANCE_CRITERIA](../04-quality/ACCEPTANCE_CRITERIA.md). Synthetic demonstration only. Tracking conventions and new identifiers are proposed for team review.
 
@@ -21,7 +21,14 @@ Historical entries below summarize the documentation batches visible in this wor
 
 Current canonical status: [PROGRESS](PROGRESS.md). Open decisions and blockers: [DECISIONS](DECISIONS.md), [ISSUES](ISSUES.md). Resume pointer: [NEXT_STEPS](NEXT_STEPS.md). Do not copy project-wide status into every new session.
 
-## 2. Session protocol
+## 2. Application sessions
+
+| Session ID | Date | Mode | Output | Evidence / limitations |
+|---|---|---|---|---|
+| S-009 | 2026-12-07 | BUILD | Repository bootstrap, Compose with PostgreSQL 16, backend and frontend scaffold, first CI workflow | Merged to `main` as `9d77e1b` through PR #1. Frontend build clean. No test evidence at that revision |
+| S-010 | 2026-12-08 | BUILD/REVIEW | CI made green; backend lifecycle and object authorization repaired | `cd backend && DATABASE_URL=postgresql+asyncpg://pranaroute:pranaroute@localhost:5433/pranaroute_test pytest tests/ -q` → `39 passed in 14.93s`. `ruff check` and `ruff format --check` clean. CI run `47892233884`: six jobs green. Branch `fix/backend-correctness` (commits `ecad5b5`, `b4a9d76`) pushed for review. No independent reviewer yet |
+
+## 3. Session protocol
 
 At start: read [AGENTS](../../AGENTS.md), [HANDOFF](../07-ai-context/HANDOFF.md), current progress and task requirements. Verify organizer permissions before BUILD; inspect actual repo if supplied, preserve user changes and note initial status. Assign one bounded task or documented review scope. Use UTC timestamps for future entries, local-time display only if explicitly labeled.
 
@@ -29,7 +36,7 @@ During: record changed paths, decisions, tests and evidence as they occur. Separ
 
 At end: update PROGRESS, link issues/decisions, record next action and required review. Append a new immutable entry; corrections are dated addenda referencing the original. A new session cannot inherit a claimed PASS without verifying its revision and evidence.
 
-## 3. Copyable session entry
+## 4. Copyable session entry
 
 ```text
 Session ID: S-___
@@ -50,7 +57,7 @@ Task status change and reviewer:
 Next action, owner, dependencies:
 ```
 
-## 4. Evidence naming convention (proposal)
+## 5. Evidence naming convention (proposal)
 
 Future evidence may be stored under a team-approved `evidence/<session-id>/<task-id>/` or linked CI artifact, with a small manifest recording commit, environment and test IDs. Do not create fake evidence directories or empty PASS reports. Avoid storing sensitive raw logs and large build output in Git; use sanitized summaries and permitted retention. Evidence paths are proposed, not existing artifacts.
 
@@ -60,3 +67,4 @@ Future evidence may be stored under a team-approved `evidence/<session-id>/<task
 |---|---|---|
 | 1.0 | 2026-12-07 | Initial Batch 06 tracking baseline |
 | 1.1 | 2026-12-07 | Recorded final batch and integration checkpoint |
+| 1.2 | 2026-12-08 | Recorded the two application sessions with command evidence |

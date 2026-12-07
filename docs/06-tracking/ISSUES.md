@@ -1,6 +1,6 @@
 # PranaRoute — Open issues and blocker register
 
-**Version:** 1.0 | **Date:** 2026-12-07 | **Status:** Initial tracking baseline; application implementation unverified.
+**Version:** 1.1 | **Date:** 2026-12-08 | **Status:** B-001 (PostgreSQL test access) closed. B-002 (Pages enablement) superseded by the integrated deployment direction. Backend defects found in review are fixed on `fix/backend-correctness`; the remaining gaps are listed below.
 
 **Authority:** [MASTER_PLAN](../01-planning/MASTER_PLAN.md), [TASKS](../03-development/TASKS.md), [ROADMAP](../03-development/ROADMAP.md), [ACCEPTANCE_CRITERIA](../04-quality/ACCEPTANCE_CRITERIA.md). Synthetic demonstration only. Tracking conventions and new identifiers are proposed for team review.
 
@@ -28,13 +28,37 @@ These are known unresolved planning decisions, evidence gaps or external depende
 
 I-015 does not block synthetic P0 if the team accepts the v4 reconciled constraint register. No real-pilot permission can be inferred from closing demo issues. An unresolved P0 issue blocks the affected work, not necessarily independent permitted planning tasks.
 
-## 2. Workflow
+## 2. Observed defects and evidence gaps (2026-12-08)
+
+Found by reading the code and by running the suite against real PostgreSQL 16. Fixed on `fix/backend-correctness` unless stated otherwise.
+
+| ID | Priority | Issue / missing evidence | State | Closure evidence |
+|---|---|---|---|---|
+| D-001 | P0 | `create_request` always failed with a 500: the idempotency hash serialised UUID objects | RESOLVED | `backend/tests/test_lifecycle.py::TestRequestCreation` |
+| D-002 | P0 | `renew_hold` and `release_hold` wrote an idempotency record but never read it, so a replay failed with a stale version | RESOLVED | `backend/tests/test_lifecycle.py::TestHoldIdempotency` |
+| D-003 | P0 | The handover endpoint never consumed the hold; capacity was never decremented at handover | RESOLVED | `backend/tests/test_lifecycle.py::TestHandoverConsumption` |
+| D-004 | P0 | `flag_holds_at_risk` compared all resource types of a hold with the free count of one resource type | RESOLVED | `backend/tests/test_lifecycle.py::TestCapacityDropReconciliation` |
+| D-005 | P0 | A capacity drop never flagged affected holds: the reconciliation was not wired into the readiness path | RESOLVED | `backend/tests/test_lifecycle.py::test_readiness_drop_flags_hold_at_risk` |
+| D-006 | P0 | The API checked the role only; the object level check was a stub that always allowed the request. Any hospital could accept another hospital's request | RESOLVED | `backend/tests/test_api_authorization.py` |
+| D-007 | P0 | `Incident.destination` did not exist: reading an incident raised `AttributeError` | RESOLVED | `backend/tests/test_api_authorization.py::test_crew_cannot_read_another_crew_incident` |
+| D-008 | P0 | Lock order was inverted between writers (request before incident in some, incident before request in others) and could deadlock | RESOLVED | Incident → request/hold → capacity in every writer; concurrency test still green |
+| D-009 | P0 | The per-incident event sequence used `max(sequence)+1` and could produce duplicates under concurrent writers | RESOLVED | The incident row is locked and the counter lives on the incident |
+| D-010 | P0 | The CI workflow was invalid: GitHub rejects the whole file when a `${{ }}` expression appears in `services.options`, so no job ever ran | RESOLVED | PR #1, run `47892233884`, all six jobs green |
+| D-011 | P0 | `.gitignore` had a bare `data/` rule that excluded the synthetic fixtures from the repository, so CI and deployments had no data | RESOLVED | PR #1; `data/*.json` and `apps/web/src/data/fixtures.ts` are tracked |
+| D-012 | P0 | `passlib 1.7.4` fails on `bcrypt >= 4.1`, so every password hash failed on a clean install | RESOLVED | PR #1; password hashing uses `bcrypt` directly |
+| D-013 | P0 | The frontend API client falls back to fixtures when a backend mutation fails, so a failed mutation can look like a success | OPEN | Frontend branch: separate the explicit fixture preview from backend-connected mode |
+| D-014 | P0 | No snapshot/poll endpoint and no WebSocket, so T11 recovery cannot be demonstrated | OPEN | Frontend/backend branch for DEV-026 |
+| D-015 | P0 | Alternate offers (T09) and fixture routing with closure (T13) are not implemented | OPEN | DEV-015/019 and DEV-010 |
+| D-016 | P0 | The hold expiry uses a hard-coded 15 minute ETA instead of the route ETA | OPEN | Wire the fixture route ETA into the hold window |
+| D-017 | P1 | No independent reviewer was available for the backend changes | OPEN | A second person reviews PR #2 before it is merged |
+
+## 3. Workflow
 
 OPEN → TRIAGED → IN_PROGRESS → IN_REVIEW → RESOLVED. Use BLOCKED when an external dependency prevents resolution. REOPEN if evidence invalidated. DEFERRED only with explicit scope, rationale, reviewer and revisit condition; never defer an essential safety invariant to make the demo pass. Link task IDs and ADR/DEC references, not duplicate their status tables.
 
 If a defect violates atomic allocation, authorization, stale-state handling or synthetic-only boundaries, stop the affected path, preserve sanitized evidence, notify the owner, and mark affected tests FAIL or BLOCKED. No bypass of auth/transactions; no live data to debug. Disable unstable P1 features and rerun P0. See [SECURITY](../../SECURITY.md) for disclosure and containment.
 
-## 3. New issue template
+## 4. New issue template
 
 ```text
 Issue ID / title / type (defect, decision, dependency, evidence gap):
@@ -55,3 +79,4 @@ Track due milestone instead of invented dates. Never close based solely on a pro
 | Version | Date | Change |
 |---|---|---|
 | 1.0 | 2026-12-07 | Initial Batch 06 tracking baseline |
+| 1.1 | 2026-12-08 | Recorded the defects found while making CI and the backend green; B-001 closed |
