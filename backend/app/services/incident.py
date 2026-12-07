@@ -4,13 +4,20 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.clock import get_server_time_utc
 from app.core.errors import (
     InvalidTransitionError,
     NotFoundError,
     StaleVersionError,
 )
-from app.models.incident import ClinicalPayload, Incident, IncidentState
+from app.models.incident import (
+    ClinicalPayload,
+    HandoverAccountingStatus,
+    Incident,
+    IncidentState,
+)
 from app.models.user import User
+from app.repositories.coordination import CoordinationRepository
 from app.repositories.events import EventRepository
 from app.repositories.incident import IncidentRepository
 from app.schemas.incident import (
@@ -32,6 +39,7 @@ class IncidentService:
         self.session = session
         self.incident_repo = IncidentRepository(session)
         self.event_repo = EventRepository(session)
+        self.coord_repo = CoordinationRepository(session)
 
     async def create_incident(self, data: IncidentCreate, actor: User) -> Incident:
         """Create a new incident."""
@@ -233,10 +241,10 @@ class IncidentService:
         if incident.state != IncidentState.EN_ROUTE:
             raise InvalidTransitionError("Incident must be EN_ROUTE")
 
-        from datetime import datetime, timezone
+        server_time = await get_server_time_utc(self.session)
 
         incident.state = IncidentState.ARRIVED
-        incident.arrived_at = datetime.now(timezone.utc)
+        incident.arrived_at = server_time
         incident.state_version += 1
         incident.version += 1
 
@@ -257,7 +265,13 @@ class IncidentService:
     async def handover(
         self, incident_id: UUID, data: IncidentHandoverRequest, actor: User
     ) -> Incident:
-        """Hospital handover acknowledgement."""
+        """Hospital handover acknowledgement.
+
+        The clinical handover is never blocked by accounting: when the hold
+        cannot be consumed (missing, expired or not enough confirmed capacity)
+        the incident records an explicit UNRECONCILED accounting status
+        instead of a faked consumption.
+        """
         incident = await self.incident_repo.lock_incident(incident_id)
         if not incident:
             raise NotFoundError("Incident not found")
@@ -271,10 +285,25 @@ class IncidentService:
         if not data.acknowledgement:
             raise InvalidTransitionError("Handover requires acknowledgement")
 
-        from datetime import datetime, timezone
+        server_time = await get_server_time_utc(self.session)
+
+        # Lock order (documented protocol): incident -> hold -> capacity.
+        hold = await self.coord_repo.get_active_hold_for_incident(incident.id)
+        if hold is None:
+            incident.handover_accounting_status = HandoverAccountingStatus.RECONCILED
+        elif server_time >= hold.expires_at:
+            # An expired hold is never revived and never consumed silently.
+            incident.handover_accounting_status = HandoverAccountingStatus.UNRECONCILED
+        else:
+            consumed = await self.coord_repo.consume_hold_capacity(hold)
+            incident.handover_accounting_status = (
+                HandoverAccountingStatus.CONSUMED
+                if consumed
+                else HandoverAccountingStatus.UNRECONCILED
+            )
 
         incident.state = IncidentState.HANDED_OVER
-        incident.handed_over_at = datetime.now(timezone.utc)
+        incident.handed_over_at = server_time
         incident.state_version += 1
         incident.version += 1
 
@@ -282,7 +311,10 @@ class IncidentService:
             incident_id=incident.id,
             event_type="incident.handed_over",
             state_version=incident.state_version,
-            payload={},
+            payload={
+                "hold_id": str(hold.id) if hold else None,
+                "handover_accounting_status": incident.handover_accounting_status.value,
+            },
         )
 
         await self.session.commit()
@@ -300,10 +332,10 @@ class IncidentService:
         if incident.state in (IncidentState.HANDED_OVER, IncidentState.CANCELLED):
             raise InvalidTransitionError("Cannot cancel in current state")
 
-        from datetime import datetime, timezone
+        server_time = await get_server_time_utc(self.session)
 
         incident.state = IncidentState.CANCELLED
-        incident.cancelled_at = datetime.now(timezone.utc)
+        incident.cancelled_at = server_time
         incident.state_version += 1
         incident.version += 1
 
