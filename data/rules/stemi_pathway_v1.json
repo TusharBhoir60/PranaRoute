@@ -1,0 +1,29 @@
+{
+  "ruleset_version": "v1.0",
+  "pathway_code": "STEMI_SUSPECTED",
+  "description": "Synthetic suspected-STEMI logistics pathway. NOT a validated clinical protocol. For demo only.",
+  "required_capabilities": [
+    { "service_code": "CATH_LAB", "min_exists_status": "EXISTS", "min_staffed_status": "STAFFED", "min_equipment_status": "AVAILABLE", "min_operational_status": "OPEN" },
+    { "service_code": "STROKE_UNIT", "min_exists_status": "EXISTS", "min_staffed_status": "STAFFED", "min_equipment_status": "AVAILABLE", "min_operational_status": "OPEN" },
+    { "service_code": "CT_SCANNER", "min_exists_status": "EXISTS", "min_staffed_status": "STAFFED", "min_equipment_status": "AVAILABLE", "min_operational_status": "OPEN" }
+  ],
+  "resource_bundle": {
+    "CATH_LAB_SLOT": 1,
+    "MONITORED_BED": 1,
+    "RECEIVING_BAY": 1
+  },
+  "door_minutes": 3,
+  "detection_retriage_minutes": 10,
+  "hold_initial_min_seconds": 1200,
+  "hold_eta_buffer_seconds": 600,
+  "hold_max_seconds": 7200,
+  "request_timeout_seconds": 60,
+  "offer_ttl_seconds": 60,
+  "readiness_decay_lambda": 0.02,
+  "readiness_reliability_weight": 0.5,
+  "readiness_quality_high_minutes": 30,
+  "readiness_quality_low_minutes": 90,
+  "readiness_refresh_threshold_minutes": 45,
+  "synthetic": true,
+  "clinical_disclaimer": "This is a synthetic demonstration pathway. Not validated for clinical use."
+}

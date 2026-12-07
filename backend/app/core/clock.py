@@ -5,8 +5,9 @@ not transaction-start now() for expiry.
 """
 
 from datetime import datetime, timezone
-from sqlalchemy.ext.asyncio import AsyncSession
+
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 async def get_server_time(db: AsyncSession) -> datetime:

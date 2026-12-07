@@ -1,14 +1,13 @@
 """Authorization tests - T12."""
 
-import pytest
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
-from datetime import datetime, timezone
 
-from app.models.user import User, UserRole
-from app.models.incident import Incident, IncidentState, ClinicalPayload
-from app.models.coordination import Request, RequestState
-from app.models.facility import Facility
+import pytest
+
 from app.core.auth import hash_password
+from app.models.coordination import Request, RequestState
+from app.models.user import User, UserRole
 from app.services.auth import AuthService
 
 
@@ -57,7 +56,7 @@ class TestAuthorization:
 
         # Hospital B should NOT be able to access facility A's request
         auth_service = AuthService(db_session)
-        
+
         can_access = await auth_service.check_object_permission(
             hosp_b, "request:read", "request", request.id
         )
@@ -75,7 +74,7 @@ class TestAuthorization:
     ):
         """Crew A cannot access Crew B's incident."""
         # Create another crew
-        crew_b = __import__('app.models.user', fromlist=['Crew']).Crew(
+        crew_b = __import__("app.models.user", fromlist=["Crew"]).Crew(
             demo_label=f"Ambulance B {uuid4().hex[:4]}"
         )
         db_session.add(crew_b)
@@ -92,7 +91,7 @@ class TestAuthorization:
         await db_session.flush()
 
         # Link crew B user to crew B
-        crew_b_member = __import__('app.models.user', fromlist=['CrewMember']).CrewMember(
+        crew_b_member = __import__("app.models.user", fromlist=["CrewMember"]).CrewMember(
             crew_id=crew_b.id, user_id=crew_b_user.id, active=True
         )
         db_session.add(crew_b_member)
@@ -119,21 +118,12 @@ class TestAuthorization:
         assert can_access is True
 
     @pytest.mark.asyncio
-    async def test_no_direct_identifiers_in_payloads(
-        self, db_session, incident_en_route
-    ):
+    async def test_no_direct_identifiers_in_payloads(self, db_session, incident_en_route):
         """No patient names, phones, Aadhaar, ABHA in payloads."""
-        payload = ClinicalPayload(
-            incident_id=incident_en_route.id,
-            pathway_code="STEMI_SUSPECTED",
-            acuity_code="RED",
-            vitals={"heart_rate": 85, "bp": "120/80"},  # Synthetic vitals only
-            observed_at=datetime.now(timezone.utc),
-        )
-        db_session.add(payload)
-        await db_session.flush()
-
-        # Verify no PII fields
+        # The incident_en_route fixture already has a ClinicalPayload
+        # Verify no PII fields in the existing payload
+        payload = incident_en_route.clinical_payload
+        assert payload is not None
         assert "name" not in str(payload.vitals)
         assert "phone" not in str(payload.vitals)
         assert "aadhaar" not in str(payload.vitals).lower()

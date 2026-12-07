@@ -15,9 +15,10 @@ COPY . .
 RUN npm run build
 
 # Create non-root user
-RUN addgroup -g 1000 appuser && adduser -u 1000 -G appuser -D appuser
-RUN chown -R appuser:appuser /app
-USER appuser
+# The node:20-alpine base image already ships a non-root `node` user
+# (uid/gid 1000), so reuse it instead of creating a conflicting uid.
+RUN chown -R node:node /app
+USER node
 
 EXPOSE 5173
 

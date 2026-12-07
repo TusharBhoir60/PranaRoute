@@ -1,27 +1,25 @@
 """Seed demo data command."""
 
-import typer
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
-from uuid import uuid4
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from app.core.database import engine, async_session_maker
-from app.models.user import User, UserRole, Crew, CrewMember
+import typer
+from sqlalchemy import select
+
+from app.core.auth import hash_password
+from app.core.database import async_session_maker
 from app.models.facility import (
-    Facility,
     Capability,
-    ResourceCapacity,
-    StabilizationStatus,
-    ServiceExistsStatus,
-    StaffedStatus,
     EquipmentStatus,
+    Facility,
     OperationalStatus,
     ReadinessSource,
+    ResourceCapacity,
+    ServiceExistsStatus,
+    StabilizationStatus,
+    StaffedStatus,
 )
-from app.core.auth import hash_password
-
+from app.models.user import Crew, CrewMember, User, UserRole
 
 app = typer.Typer()
 
@@ -182,10 +180,18 @@ async def seed_demo_data():
                 Capability(
                     facility_id=facility.id,
                     service_code="CATH_LAB",
-                    exists_status=ServiceExistsStatus.EXISTS if is_cath_capable else ServiceExistsStatus.NOT_EXISTS,
-                    staffed_status=StaffedStatus.STAFFED if is_cath_capable else StaffedStatus.NOT_STAFFED,
-                    equipment_status=EquipmentStatus.AVAILABLE if is_cath_capable else EquipmentStatus.UNAVAILABLE,
-                    operational_status=OperationalStatus.OPEN if is_cath_capable else OperationalStatus.CLOSED,
+                    exists_status=ServiceExistsStatus.EXISTS
+                    if is_cath_capable
+                    else ServiceExistsStatus.NOT_EXISTS,
+                    staffed_status=StaffedStatus.STAFFED
+                    if is_cath_capable
+                    else StaffedStatus.NOT_STAFFED,
+                    equipment_status=EquipmentStatus.AVAILABLE
+                    if is_cath_capable
+                    else EquipmentStatus.UNAVAILABLE,
+                    operational_status=OperationalStatus.OPEN
+                    if is_cath_capable
+                    else OperationalStatus.CLOSED,
                     observed_at=datetime.now(timezone.utc),
                     source=ReadinessSource.STAFF_PULSE,
                     version=1,
@@ -222,7 +228,9 @@ async def seed_demo_data():
                     facility_id=facility.id,
                     resource_type="CATH_LAB_SLOT",
                     staffed_free_count=cath_lab_slots,
-                    operational_status=OperationalStatus.OPEN if cath_lab_slots > 0 else OperationalStatus.CLOSED,
+                    operational_status=OperationalStatus.OPEN
+                    if cath_lab_slots > 0
+                    else OperationalStatus.CLOSED,
                     observed_at=datetime.now(timezone.utc),
                     version=1,
                 ),
@@ -261,6 +269,7 @@ async def seed_demo_data():
 def seed():
     """Seed demo data."""
     import asyncio
+
     asyncio.run(seed_demo_data())
 
 

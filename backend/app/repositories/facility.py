@@ -1,23 +1,22 @@
-from datetime import datetime
 """Facility repository."""
 
-from typing import Optional, List
+from datetime import datetime, timezone
 from uuid import UUID
+
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_, func
 from sqlalchemy.orm import selectinload
 
 from app.models.facility import (
-    Facility,
     Capability,
-    ResourceCapacity,
-    ReadinessReport,
-    StabilizationStatus,
+    Facility,
     OperationalStatus,
-    ReadinessSource,
     ReadinessDisposition,
+    ReadinessReport,
+    ReadinessSource,
+    ResourceCapacity,
+    StabilizationStatus,
 )
-from app.models.coordination import Request, RequestState
 from app.repositories.base import BaseRepository
 
 
@@ -27,7 +26,7 @@ class FacilityRepository(BaseRepository[Facility]):
     def __init__(self, session: AsyncSession):
         super().__init__(Facility, session)
 
-    async def get_with_capabilities(self, id: UUID) -> Optional[Facility]:
+    async def get_with_capabilities(self, id: UUID) -> Facility | None:
         """Get facility with capabilities and capacities."""
         result = await self.session.execute(
             select(Facility)
@@ -43,11 +42,11 @@ class FacilityRepository(BaseRepository[Facility]):
         self,
         pathway_code: str,
         stabilization_required: bool = False,
-    ) -> List[Facility]:
+    ) -> list[Facility]:
         """List facilities eligible for a clinical pathway."""
         # This is a simplified version - in reality, this would check
         # capability service codes against pathway requirements
-        stmt = select(Facility).where(Facility.simulated == True)
+        stmt = select(Facility).where(Facility.simulated.is_(True))
 
         if stabilization_required:
             stmt = stmt.where(Facility.stabilization_status == StabilizationStatus.CAPABLE)
@@ -55,9 +54,7 @@ class FacilityRepository(BaseRepository[Facility]):
         result = await self.session.execute(stmt.order_by(Facility.display_name))
         return list(result.scalars().all())
 
-    async def get_capability(
-        self, facility_id: UUID, service_code: str
-    ) -> Optional[Capability]:
+    async def get_capability(self, facility_id: UUID, service_code: str) -> Capability | None:
         """Get capability for facility and service."""
         result = await self.session.execute(
             select(Capability).where(
@@ -69,7 +66,7 @@ class FacilityRepository(BaseRepository[Facility]):
 
     async def get_resource_capacity(
         self, facility_id: UUID, resource_type: str
-    ) -> Optional[ResourceCapacity]:
+    ) -> ResourceCapacity | None:
         """Get resource capacity for facility and resource type."""
         result = await self.session.execute(
             select(ResourceCapacity).where(
@@ -80,8 +77,8 @@ class FacilityRepository(BaseRepository[Facility]):
         return result.scalar_one_or_none()
 
     async def lock_resource_capacities(
-        self, facility_resource_pairs: List[tuple[UUID, str]]
-    ) -> List[ResourceCapacity]:
+        self, facility_resource_pairs: list[tuple[UUID, str]]
+    ) -> list[ResourceCapacity]:
         """Lock multiple resource capacity rows in deterministic order."""
         if not facility_resource_pairs:
             return []
@@ -100,7 +97,7 @@ class FacilityRepository(BaseRepository[Facility]):
 
     async def get_latest_readiness(
         self, facility_id: UUID, resource_type: str
-    ) -> Optional[ReadinessReport]:
+    ) -> ReadinessReport | None:
         """Get latest accepted readiness report for facility/resource."""
         result = await self.session.execute(
             select(ReadinessReport)
@@ -116,7 +113,7 @@ class FacilityRepository(BaseRepository[Facility]):
 
     async def get_readiness_history(
         self, facility_id: UUID, resource_type: str, limit: int = 10
-    ) -> List[ReadinessReport]:
+    ) -> list[ReadinessReport]:
         """Get readiness report history for facility/resource."""
         result = await self.session.execute(
             select(ReadinessReport)
@@ -136,8 +133,8 @@ class FacilityRepository(BaseRepository[Facility]):
         source: ReadinessSource,
         source_event_id: str,
         source_version: int,
-        observed_at: Optional[datetime],
-        count: Optional[int],
+        observed_at: datetime | None,
+        count: int | None,
         operational_status: OperationalStatus,
         simulated: bool,
         reporting_actor: str,
@@ -192,7 +189,3 @@ class FacilityRepository(BaseRepository[Facility]):
             capacity.version += 1
         await self.session.flush()
         return capacity
-
-
-# Import datetime at top level
-from datetime import datetime, timezone

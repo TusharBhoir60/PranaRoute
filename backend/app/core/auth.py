@@ -1,18 +1,24 @@
 """Authentication and authorization utilities."""
 
 from datetime import datetime, timedelta, timezone
-from typing import Optional, Dict, Any
+from typing import Any
 from uuid import UUID
 
-from jose import jwt, JWTError
-from passlib.context import CryptContext
-from fastapi import Request, HTTPException, status, Depends
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+import bcrypt
+from fastapi import HTTPException, Request, status
+from fastapi.security import HTTPBearer
+from jose import JWTError, jwt
 
 from app.core.config import settings
 
-# Password hashing
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+# Password hashing.
+# We use the `bcrypt` library directly instead of `passlib`: passlib 1.7.4 is
+# unmaintained and its bcrypt backend probes the C library with a >72 byte
+# secret during backend detection, which raises on bcrypt >= 4.1.
+# bcrypt itself only uses the first 72 bytes of the password, so we truncate
+# explicitly and keep the same behaviour.
+BCRYPT_MAX_PASSWORD_BYTES = 72
+BCRYPT_ROUNDS = 12
 
 # JWT settings
 ALGORITHM = "HS256"
@@ -22,17 +28,29 @@ TOKEN_TYPE_ACCESS = "access"
 security = HTTPBearer(auto_error=False)
 
 
+def _password_bytes(password: str) -> bytes:
+    """Encode a password, truncated to bcrypt's 72 byte limit."""
+    return password.encode("utf-8")[:BCRYPT_MAX_PASSWORD_BYTES]
+
+
 def hash_password(password: str) -> str:
-    """Hash a password."""
-    return pwd_context.hash(password)
+    """Hash a password with bcrypt."""
+    return bcrypt.hashpw(
+        _password_bytes(password),
+        bcrypt.gensalt(rounds=BCRYPT_ROUNDS),
+    ).decode("utf-8")
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify a password against its hash."""
-    return pwd_context.verify(plain_password, hashed_password)
+    """Verify a password against its bcrypt hash."""
+    try:
+        return bcrypt.checkpw(_password_bytes(plain_password), hashed_password.encode("utf-8"))
+    except (ValueError, TypeError):
+        # Malformed hash or unsupported hash format -> authentication fails.
+        return False
 
 
-def create_access_token(data: Dict[str, Any], expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(data: dict[str, Any], expires_delta: timedelta | None = None) -> str:
     """Create a JWT access token."""
     to_encode = data.copy()
     if expires_delta:
@@ -43,7 +61,7 @@ def create_access_token(data: Dict[str, Any], expires_delta: Optional[timedelta]
     return jwt.encode(to_encode, settings.secret_key, algorithm=ALGORITHM)
 
 
-def decode_token(token: str) -> Optional[Dict[str, Any]]:
+def decode_token(token: str) -> dict[str, Any] | None:
     """Decode and validate a JWT token."""
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM])
@@ -78,7 +96,7 @@ def get_current_user_id(request: Request) -> UUID:
     )
 
 
-def get_current_user_id_optional(request: Request) -> Optional[UUID]:
+def get_current_user_id_optional(request: Request) -> UUID | None:
     """Extract user ID if authenticated, otherwise return None."""
     try:
         return get_current_user_id(request)
@@ -104,6 +122,7 @@ class Role:
 
 class Permission:
     """Permission constants for object-level authorization."""
+
     INCIDENT_CREATE = "incident:create"
     INCIDENT_READ = "incident:read"
     INCIDENT_UPDATE = "incident:update"
@@ -133,7 +152,7 @@ class Permission:
 
 
 # Role-Permission mapping (simplified for demo)
-ROLE_PERMISSIONS: Dict[str, list[str]] = {
+ROLE_PERMISSIONS: dict[str, list[str]] = {
     Role.CREW: [
         Permission.INCIDENT_CREATE,
         Permission.INCIDENT_READ,

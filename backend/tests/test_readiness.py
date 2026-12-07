@@ -1,19 +1,19 @@
 """Readiness and capability gate tests - T01, T02."""
 
-import pytest
-from datetime import datetime, timezone, timedelta
-from decimal import Decimal
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+import pytest
+
 from app.models.facility import (
-    Facility, Capability, ResourceCapacity, ReadinessReport,
-    StabilizationStatus, ServiceExistsStatus, StaffedStatus,
-    EquipmentStatus, OperationalStatus, ReadinessSource, ReadinessDisposition,
+    Capability,
+    EquipmentStatus,
+    OperationalStatus,
+    ServiceExistsStatus,
+    StaffedStatus,
 )
-from app.models.incident import Incident, IncidentState, ClinicalPayload
 from app.repositories.facility import FacilityRepository
 from app.repositories.readiness import ReadinessRepository
-from app.core.config import settings
 
 
 class TestCapabilityGate:
@@ -56,15 +56,17 @@ class TestReadinessForecast:
 
     @pytest.mark.asyncio
     async def test_p_arrival_uses_age_and_eta(
-        self, db_session, facility,
+        self,
+        db_session,
+        facility,
     ):
         """Forecast should use age+ETA in decay calculation."""
         repo = ReadinessRepository(db_session)
 
         # Submit a report
-        report = await repo.session.execute(
+        await repo.session.execute(
             # Direct insert for test
-            __import__('sqlalchemy').text("""
+            __import__("sqlalchemy").text("""
                 INSERT INTO readiness_reports
                 (id, facility_id, resource_type, source, source_event_id,
                  source_version, observed_at, received_at, reporting_actor,
@@ -105,8 +107,8 @@ class TestReadinessForecast:
         server_time = datetime.now(timezone.utc)
 
         # Very old report (2 hours ago)
-        old_report = await repo.session.execute(
-            __import__('sqlalchemy').text("""
+        await repo.session.execute(
+            __import__("sqlalchemy").text("""
                 INSERT INTO readiness_reports
                 (id, facility_id, resource_type, source, source_event_id,
                  source_version, observed_at, received_at, reporting_actor,
@@ -141,7 +143,9 @@ class TestReadinessForecast:
         repo = ReadinessRepository(db_session)
 
         p_arrival, quality, observed_at, source = await repo.calculate_p_arrival(
-            facility.id, "NONEXISTENT_RESOURCE", eta_minutes=15,
+            facility.id,
+            "NONEXISTENT_RESOURCE",
+            eta_minutes=15,
             server_time=datetime.now(timezone.utc),
         )
 

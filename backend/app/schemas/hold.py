@@ -1,9 +1,9 @@
 """Hold schemas."""
 
-from typing import Optional, Dict, Any
-from uuid import UUID
-from pydantic import BaseModel, Field, ConfigDict
 from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.coordination import HoldState
 
@@ -19,7 +19,7 @@ class HoldResponse(BaseModel):
     expires_at: datetime
     version: int
     created_at: datetime
-    ended_at: Optional[datetime] = None
+    ended_at: datetime | None = None
     at_risk: bool
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 

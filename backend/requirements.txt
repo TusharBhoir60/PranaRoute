@@ -8,11 +8,14 @@ python-dotenv==1.0.1
 # Database
 sqlalchemy==2.0.34
 alembic==1.13.1
+asyncpg==0.32.0
 psycopg[binary]==3.2.1
 
 # Auth
 python-jose[cryptography]==3.3.0
-passlib[bcrypt]==1.7.4
+# NOTE: `passlib` was removed; it is unmaintained and breaks with bcrypt >= 4.1.
+# We hash passwords with the `bcrypt` library directly.
+bcrypt==4.2.1
 python-multipart==0.0.9
 
 # Utilities

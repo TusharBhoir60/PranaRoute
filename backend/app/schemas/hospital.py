@@ -1,19 +1,20 @@
 """Hospital schemas."""
 
-from typing import Optional, List, Dict, Any
-from uuid import UUID
-from pydantic import BaseModel, Field, ConfigDict
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
+from uuid import UUID
 
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.coordination import RequestKind, RequestState
 from app.models.facility import (
-    StabilizationStatus,
-    ServiceExistsStatus,
-    StaffedStatus,
     EquipmentStatus,
     OperationalStatus,
+    ServiceExistsStatus,
+    StabilizationStatus,
+    StaffedStatus,
 )
-from app.models.coordination import RequestState, RequestKind
 
 
 class HospitalResponse(BaseModel):
@@ -26,10 +27,10 @@ class HospitalResponse(BaseModel):
     lon: Decimal
     stabilization_status: StabilizationStatus
     simulated: bool
-    registry_id: Optional[str] = None
-    capabilities: List["CapabilitySummary"]
-    resource_capacities: List["ResourceCapacitySummary"]
-    latest_readiness: List["ReadinessSummary"]
+    registry_id: str | None = None
+    capabilities: list["CapabilitySummary"]
+    resource_capacities: list["ResourceCapacitySummary"]
+    latest_readiness: list["ReadinessSummary"]
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 
 
@@ -76,9 +77,9 @@ class ReadinessSummary(BaseModel):
 
     resource_type: str
     source: str
-    observed_at: Optional[datetime]
+    observed_at: datetime | None
     received_at: datetime
-    count: Optional[int]
+    count: int | None
     operational_status: OperationalStatus
     data_quality: str  # HIGH, MEDIUM, LOW, UNKNOWN
     model_config = ConfigDict(extra="forbid")
@@ -90,8 +91,8 @@ class ReadinessReportRequest(BaseModel):
     resource_type: str = Field(..., max_length=50)
     source_event_id: str = Field(..., max_length=100)
     source_version: int = 1
-    observed_at: Optional[datetime] = None
-    count: Optional[int] = Field(default=None, ge=0)
+    observed_at: datetime | None = None
+    count: int | None = Field(default=None, ge=0)
     operational_status: OperationalStatus
     simulated: bool = True
     model_config = ConfigDict(extra="forbid")
@@ -114,8 +115,8 @@ class HospitalRequestListItem(BaseModel):
     destination_revision: int
     state: RequestState
     kind: RequestKind
-    bundle: Dict[str, Any]
+    bundle: dict[str, Any]
     expires_at: datetime
-    offer_expires_at: Optional[datetime] = None
+    offer_expires_at: datetime | None = None
     created_at: datetime
     model_config = ConfigDict(extra="forbid", from_attributes=True)

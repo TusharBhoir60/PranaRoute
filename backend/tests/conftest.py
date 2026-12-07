@@ -1,34 +1,70 @@
-"""Pytest configuration and fixtures for PranaRoute backend tests."""
+"""Pytest configuration and fixtures for PranaRoute backend tests.
+
+Tests run against a real PostgreSQL 16 database (never SQLite). The schema is
+created by applying the real Alembic migration, so the tests exercise the
+same DDL that production uses.
+"""
 
 import asyncio
+import os
 import uuid
-from datetime import datetime, timezone, timedelta
-from typing import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator, Generator
+from datetime import datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
-import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
-from app.core.database import engine, async_session_maker, init_db
-from app.core.config import settings
-from app.models.base import Base
-from app.models.user import User, UserRole, Crew, CrewMember
-from app.models.facility import (
-    Facility, Capability, ResourceCapacity, ReadinessReport,
-    StabilizationStatus, ServiceExistsStatus, StaffedStatus,
-    EquipmentStatus, OperationalStatus, ReadinessSource, ReadinessDisposition,
-)
-from app.models.incident import Incident, IncidentState, ClinicalPayload
-from app.models.coordination import Request, Hold, HoldAllocation, RequestState, HoldState
-from app.models.events import IncidentEvent
 from app.core.auth import hash_password
+from app.models.facility import (
+    Capability,
+    EquipmentStatus,
+    Facility,
+    OperationalStatus,
+    ReadinessSource,
+    ResourceCapacity,
+    ServiceExistsStatus,
+    StabilizationStatus,
+    StaffedStatus,
+)
+from app.models.incident import ClinicalPayload, Incident, IncidentState
+from app.models.user import Crew, CrewMember, User, UserRole
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+# Dedicated disposable test database on the docker-compose PostgreSQL 16 instance.
+# CI overrides this through TEST_DATABASE_URL (GitHub Actions postgres service).
+TEST_DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL",
+    "postgresql+asyncpg://pranaroute:pranaroute@localhost:5433/pranaroute_test",
+)
+TEST_DATABASE_URL_SYNC = os.environ.get("TEST_DATABASE_URL_SYNC") or TEST_DATABASE_URL.replace(
+    "+asyncpg", "+psycopg"
+)
 
 
-# Test database URL - uses real PostgreSQL
-TEST_DATABASE_URL = "postgresql+asyncpg://pranaroute:changeme@localhost:5432/pranaroute_test"
+def _reset_and_migrate() -> None:
+    """Drop the public schema and re-apply the real Alembic migration."""
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine as create_sync_engine
+
+    sync_engine = create_sync_engine(TEST_DATABASE_URL_SYNC)
+    with sync_engine.begin() as conn:
+        conn.execute(text("DROP SCHEMA public CASCADE"))
+        conn.execute(text("CREATE SCHEMA public"))
+    sync_engine.dispose()
+
+    # Point the migration environment at the disposable test database.
+    os.environ["ALEMBIC_DATABASE_URL"] = TEST_DATABASE_URL_SYNC
+
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
+    cfg.set_main_option("sqlalchemy.url", TEST_DATABASE_URL_SYNC)
+    command.upgrade(cfg, "head")
 
 
 @pytest.fixture(scope="session")
@@ -39,37 +75,33 @@ def event_loop() -> Generator[asyncio.AbstractEventLoop, None, None]:
     loop.close()
 
 
-@pytest.fixture(scope="function")
-async def test_engine() -> AsyncGenerator:
-    """Create test database engine."""
-    test_engine = create_async_engine(TEST_DATABASE_URL, echo=False)
-    async with test_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+@pytest.fixture(scope="session")
+async def test_engine() -> AsyncGenerator[AsyncEngine, None]:
+    """Create test database engine and initialize schema via real migrations."""
+    from sqlalchemy.pool import NullPool
+
+    test_engine = create_async_engine(TEST_DATABASE_URL, echo=False, poolclass=NullPool)
+    _reset_and_migrate()
     yield test_engine
-    async with test_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
     await test_engine.dispose()
 
 
 @pytest.fixture
-async def db_session(test_engine) -> AsyncGenerator[AsyncSession, None]:
-    """Create a database session for testing."""
-    async with async_session_maker(bind=test_engine) as session:
-        yield session
-        await session.rollback()
-
-
-@pytest.fixture
-async def client() -> AsyncGenerator[AsyncClient, None]:
-    """Create an HTTP test client."""
-    from app.main import create_app
-    app = create_app()
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        yield ac
+async def db_session(test_engine: AsyncEngine) -> AsyncGenerator[AsyncSession, None]:
+    """Create a database session for testing with transaction rollback."""
+    # Use engine.begin() to get a connection with an active transaction
+    async with test_engine.begin() as conn:
+        # Create session bound to this connection - it will automatically join the connection's transaction
+        session = AsyncSession(bind=conn, expire_on_commit=False, autoflush=False)
+        try:
+            yield session
+        finally:
+            await session.close()
+            # The connection's transaction will be rolled back automatically when the context exits
 
 
 # --- Fixture helpers ---
+
 
 @pytest.fixture
 async def crew_user(db_session: AsyncSession) -> User:
@@ -204,6 +236,9 @@ async def facility(db_session: AsyncSession) -> Facility:
     db_session.add_all(capacities)
     await db_session.flush()
 
+    # Refresh facility with relationships to avoid lazy loading issues
+    await db_session.refresh(facility, attribute_names=["capabilities", "resource_capacities"])
+
     return facility
 
 
@@ -234,6 +269,9 @@ async def facility_no_cath(db_session: AsyncSession) -> Facility:
     )
     db_session.add(cap)
     await db_session.flush()
+
+    # Refresh facility with capabilities to avoid lazy loading issues
+    await db_session.refresh(facility, attribute_names=["capabilities"])
 
     return facility
 
@@ -283,4 +321,18 @@ async def incident_en_route(db_session: AsyncSession, crew: Crew) -> Incident:
     db_session.add(payload)
     await db_session.flush()
 
+    # Refresh incident with clinical_payload to avoid lazy loading issues
+    await db_session.refresh(incident, attribute_names=["clinical_payload"])
+
     return incident
+
+
+@pytest.fixture
+async def client(test_engine: AsyncEngine) -> AsyncGenerator[AsyncClient, None]:
+    """Create an HTTP test client."""
+    from app.main import create_app
+
+    app = create_app()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        yield ac

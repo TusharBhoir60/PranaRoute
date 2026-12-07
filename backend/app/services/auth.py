@@ -1,15 +1,16 @@
 """Authentication service."""
 
-from typing import Optional
 from uuid import UUID
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
 
-from app.models.user import User, UserRole, Crew, CrewMember
-from app.core.auth import hash_password, verify_password, create_access_token, decode_token
-from app.core.errors import UnauthenticatedError, ForbiddenError
-from app.schemas.auth import LoginRequest, LoginResponse, UserResponse
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.auth import create_access_token, decode_token, verify_password
+from app.core.errors import UnauthenticatedError
+from app.models.user import Crew, CrewMember, User, UserRole
 from app.repositories.base import BaseRepository
+from app.schemas.auth import LoginRequest, LoginResponse, UserResponse
 
 
 class AuthService:
@@ -24,7 +25,7 @@ class AuthService:
         """Authenticate user and create session."""
         # Find user
         result = await self.session.execute(
-            select(User).where(User.login == request.login, User.active == True)
+            select(User).where(User.login == request.login, User.active.is_(True))
         )
         user = result.scalar_one_or_none()
 
@@ -45,18 +46,18 @@ class AuthService:
             user=UserResponse.model_validate(user),
         )
 
-    async def validate_token(self, token: str) -> Optional[UUID]:
+    async def validate_token(self, token: str) -> UUID | None:
         """Validate token and return user ID."""
         payload = decode_token(token)
         if not payload:
             return None
         return UUID(payload["sub"])
 
-    async def get_user(self, user_id: UUID) -> Optional[User]:
+    async def get_user(self, user_id: UUID) -> User | None:
         """Get user by ID."""
         return await self.user_repo.get(user_id)
 
-    async def get_user_with_crew(self, user_id: UUID) -> Optional[User]:
+    async def get_user_with_crew(self, user_id: UUID) -> User | None:
         """Get user with crew membership."""
         result = await self.session.execute(
             select(User)
@@ -68,6 +69,7 @@ class AuthService:
     async def check_permission(self, user: User, permission: str) -> bool:
         """Check if user has permission (role-based)."""
         from app.core.auth import has_permission
+
         return has_permission(user.role.value, permission)
 
     async def check_object_permission(
@@ -91,9 +93,8 @@ class AuthService:
     async def _check_incident_permission(self, user: User, incident_id: UUID) -> bool:
         """Check incident permission."""
         from app.models.incident import Incident
-        result = await self.session.execute(
-            select(Incident).where(Incident.id == incident_id)
-        )
+
+        result = await self.session.execute(select(Incident).where(Incident.id == incident_id))
         incident = result.scalar_one_or_none()
         if not incident:
             return False
@@ -105,7 +106,7 @@ class AuthService:
                 select(CrewMember).where(
                     CrewMember.crew_id == incident.crew_id,
                     CrewMember.user_id == user.id,
-                    CrewMember.active == True,
+                    CrewMember.active.is_(True),
                 )
             )
             return result.scalar_one_or_none() is not None
@@ -120,6 +121,7 @@ class AuthService:
                 return True
             # Check if hospital has a request for this incident
             from app.models.coordination import Request
+
             result = await self.session.execute(
                 select(Request).where(
                     Request.incident_id == incident_id,
@@ -145,9 +147,8 @@ class AuthService:
     async def _check_request_permission(self, user: User, request_id: UUID) -> bool:
         """Check request permission."""
         from app.models.coordination import Request
-        result = await self.session.execute(
-            select(Request).where(Request.id == request_id)
-        )
+
+        result = await self.session.execute(select(Request).where(Request.id == request_id))
         request = result.scalar_one_or_none()
         if not request:
             return False
@@ -165,7 +166,3 @@ class AuthService:
             return True
 
         return False
-
-
-# Import at top level
-from sqlalchemy.orm import selectinload

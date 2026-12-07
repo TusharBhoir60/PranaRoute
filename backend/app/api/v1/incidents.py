@@ -1,28 +1,28 @@
 """Incident routes."""
 
-from typing import List
 from uuid import UUID
-from fastapi import APIRouter, Depends, Request, Header, HTTPException, status, status
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
-from app.services.incident import IncidentService
-from app.services.auth import AuthService
-from app.schemas.incident import (
-    IncidentCreate,
-    IncidentResponse,
-    IncidentIntakeRequest,
-    IncidentEnRouteRequest,
-    IncidentDestinationRequest,
-    IncidentVitalsRequest,
-    IncidentArriveRequest,
-    IncidentHandoverRequest,
-    IncidentCancelRequest,
-)
-from app.models.user import User
 from app.core.auth import get_current_user_id
+from app.core.database import get_db
 from app.core.errors import ForbiddenError
+from app.models.user import User
 from app.repositories.base import BaseRepository
+from app.schemas.incident import (
+    IncidentArriveRequest,
+    IncidentCancelRequest,
+    IncidentCreate,
+    IncidentDestinationRequest,
+    IncidentEnRouteRequest,
+    IncidentHandoverRequest,
+    IncidentIntakeRequest,
+    IncidentResponse,
+    IncidentVitalsRequest,
+)
+from app.services.incident import IncidentService
 
 router = APIRouter(prefix="/incidents", tags=["incidents"])
 
@@ -43,6 +43,7 @@ async def get_current_user(
 def check_permission(user: User, permission: str) -> None:
     """Check if user has permission."""
     from app.core.auth import has_permission
+
     if not has_permission(user.role.value, permission):
         raise ForbiddenError(f"Permission denied: {permission}")
 
@@ -70,15 +71,16 @@ async def create_incident(
 ):
     """Create a new incident."""
     check_permission(current_user, "incident:create")
-    
+
     # Verify crew membership for crew users
     if current_user.role.value == "CREW":
         from app.models.crew import CrewMember
+
         result = await db.execute(
             select(CrewMember).where(
                 CrewMember.crew_id == data.crew_id,
                 CrewMember.user_id == current_user.id,
-                CrewMember.active == True,
+                CrewMember.active.is_(True),
             )
         )
         if not result.scalar_one_or_none():
@@ -89,7 +91,7 @@ async def create_incident(
     return IncidentResponse.model_validate(incident)
 
 
-@router.get("", response_model=List[IncidentResponse])
+@router.get("", response_model=list[IncidentResponse])
 async def list_incidents(
     request: Request,
     state: str = None,
@@ -98,14 +100,15 @@ async def list_incidents(
 ):
     """List incidents (scoped to user's role)."""
     service = IncidentService(db)
-    
+
     if current_user.role.value == "CREW":
         # Get crew membership
         from app.models.crew import CrewMember
+
         result = await db.execute(
             select(CrewMember).where(
                 CrewMember.user_id == current_user.id,
-                CrewMember.active == True,
+                CrewMember.active.is_(True),
             )
         )
         crew_member = result.scalar_one_or_none()
@@ -113,7 +116,7 @@ async def list_incidents(
             return []
         incidents = await service.list_incidents_for_crew(crew_member.crew_id)
         return [IncidentResponse.model_validate(i) for i in incidents]
-    
+
     # Dispatch and admin see all
     # Hospital sees their facility incidents
     # Simplified for demo
@@ -132,10 +135,10 @@ async def get_incident(
     incident = await service.get_incident(incident_id)
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
-    
+
     # Check object permission
     check_object_permission(current_user, "incident:read", "incident", incident_id)
-    
+
     return IncidentResponse.model_validate(incident)
 
 
@@ -151,7 +154,7 @@ async def confirm_intake(
     """Confirm clinician-entered intake."""
     check_permission(current_user, "incident:update")
     check_object_permission(current_user, "incident:update", "incident", incident_id)
-    
+
     service = IncidentService(db)
     incident = await service.confirm_intake(incident_id, data, current_user)
     return IncidentResponse.model_validate(incident)
@@ -169,7 +172,7 @@ async def mark_en_route(
     """Mark incident as en route."""
     check_permission(current_user, "incident:update")
     check_object_permission(current_user, "incident:update", "incident", incident_id)
-    
+
     service = IncidentService(db)
     incident = await service.mark_en_route(incident_id, data, current_user)
     return IncidentResponse.model_validate(incident)
@@ -187,7 +190,7 @@ async def confirm_destination(
     """Confirm destination (selected or alternate offer conversion)."""
     check_permission(current_user, "incident:destination")
     check_object_permission(current_user, "incident:destination", "incident", incident_id)
-    
+
     service = IncidentService(db)
     incident = await service.confirm_destination(incident_id, data, current_user)
     return IncidentResponse.model_validate(incident)
@@ -205,7 +208,7 @@ async def submit_vitals(
     """Submit vitals sample."""
     check_permission(current_user, "incident:vitals")
     check_object_permission(current_user, "incident:vitals", "incident", incident_id)
-    
+
     service = IncidentService(db)
     incident = await service.submit_vitals(incident_id, data, current_user)
     return IncidentResponse.model_validate(incident)
@@ -223,7 +226,7 @@ async def mark_arrived(
     """Mark incident as arrived."""
     check_permission(current_user, "incident:arrive")
     check_object_permission(current_user, "incident:arrive", "incident", incident_id)
-    
+
     service = IncidentService(db)
     incident = await service.mark_arrived(incident_id, data, current_user)
     return IncidentResponse.model_validate(incident)
@@ -241,7 +244,7 @@ async def handover(
     """Hospital handover acknowledgement."""
     check_permission(current_user, "incident:handover")
     check_object_permission(current_user, "incident:handover", "incident", incident_id)
-    
+
     service = IncidentService(db)
     incident = await service.handover(incident_id, data, current_user)
     return IncidentResponse.model_validate(incident)
@@ -259,12 +262,7 @@ async def cancel_incident(
     """Cancel incident."""
     check_permission(current_user, "incident:cancel")
     check_object_permission(current_user, "incident:cancel", "incident", incident_id)
-    
+
     service = IncidentService(db)
     incident = await service.cancel(incident_id, data, current_user)
     return IncidentResponse.model_validate(incident)
-
-
-# Import at top level
-from sqlalchemy import select
-from app.models.user import CrewMember

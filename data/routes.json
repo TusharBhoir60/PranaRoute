@@ -1,0 +1,123 @@
+{
+  "scenario": "default",
+  "version": "1.0",
+  "synthetic": true,
+  "description": "Deterministic synthetic route fixtures for PranaRoute demo. All routes are simulated; no real road geometry used.",
+  "routes": [
+    {
+      "route_id": "route_001",
+      "from": "Andheri Station, Mumbai",
+      "to": "HOSP_001",
+      "to_name": "City Cardiac Center",
+      "travel_minutes": 11,
+      "distance_meters": 3500,
+      "source": "fixture",
+      "restriction_version": "1.0",
+      "computed_at": "2026-12-07T09:00:00Z",
+      "available": true,
+      "closures": []
+    },
+    {
+      "route_id": "route_002",
+      "from": "Andheri Station, Mumbai",
+      "to": "HOSP_002",
+      "to_name": "Metro Heart Institute",
+      "travel_minutes": 16,
+      "distance_meters": 5200,
+      "source": "fixture",
+      "restriction_version": "1.0",
+      "computed_at": "2026-12-07T09:00:00Z",
+      "available": true,
+      "closures": []
+    },
+    {
+      "route_id": "route_003",
+      "from": "Andheri Station, Mumbai",
+      "to": "HOSP_003",
+      "to_name": "Apollo Hospitals Navi Mumbai",
+      "travel_minutes": 24,
+      "distance_meters": 8500,
+      "source": "fixture",
+      "restriction_version": "1.0",
+      "computed_at": "2026-12-07T09:00:00Z",
+      "available": true,
+      "closures": []
+    },
+    {
+      "route_id": "route_004",
+      "from": "Andheri Station, Mumbai",
+      "to": "HOSP_004",
+      "to_name": "Fortis Hospital Mulund",
+      "travel_minutes": 20,
+      "distance_meters": 7200,
+      "source": "fixture",
+      "restriction_version": "1.0",
+      "computed_at": "2026-12-07T09:00:00Z",
+      "available": true,
+      "closures": []
+    },
+    {
+      "route_id": "route_005",
+      "from": "Andheri Station, Mumbai",
+      "to": "HOSP_005",
+      "to_name": "Kokilaben Hospital",
+      "travel_minutes": 14,
+      "distance_meters": 4800,
+      "source": "fixture",
+      "restriction_version": "1.0",
+      "computed_at": "2026-12-07T09:00:00Z",
+      "available": true,
+      "closures": []
+    },
+    {
+      "route_id": "route_006",
+      "from": "Andheri Station, Mumbai",
+      "to": "HOSP_006",
+      "to_name": "Nanavati Hospital",
+      "travel_minutes": 13,
+      "distance_meters": 4200,
+      "source": "fixture",
+      "restriction_version": "1.0",
+      "computed_at": "2026-12-07T09:00:00Z",
+      "available": true,
+      "closures": []
+    },
+    {
+      "route_id": "route_007",
+      "from": "Andheri Station, Mumbai",
+      "to": "HOSP_007",
+      "to_name": "Lilavati Hospital",
+      "travel_minutes": 12,
+      "distance_meters": 4000,
+      "source": "fixture",
+      "restriction_version": "1.0",
+      "computed_at": "2026-12-07T09:00:00Z",
+      "available": true,
+      "closures": []
+    },
+    {
+      "route_id": "route_008",
+      "from": "Andheri Station, Mumbai",
+      "to": "HOSP_008",
+      "to_name": "Hinduja Hospital",
+      "travel_minutes": 15,
+      "distance_meters": 5000,
+      "source": "fixture",
+      "restriction_version": "1.0",
+      "computed_at": "2026-12-07T09:00:00Z",
+      "available": true,
+      "closures": []
+    }
+  ],
+  "closure_scenarios": [
+    {
+      "scenario_id": "closure_001",
+      "name": "Western Express Highway Closure",
+      "description": "Simulated flood closure on Western Express Highway affecting routes to HOSP_002 and HOSP_006",
+      "affected_routes": ["route_002", "route_006"],
+      "effective_from": "2026-12-07T10:00:00Z",
+      "effective_to": "2026-12-07T14:00:00Z",
+      "synthetic": true
+    }
+  ]
+}

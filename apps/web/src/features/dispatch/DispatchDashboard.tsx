@@ -1,8 +1,7 @@
-import { MapPin, RefreshCw, AlertTriangle, HeartPulse } from 'lucide-react'
+import { MapPin, RefreshCw, AlertTriangle } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
 import { Incident } from '@/api/types'
-import LoadingSpinner from '@/components/LoadingSpinner'
 import IncidentCard from '../crew/IncidentCard'
 
 export default function DispatchDashboard() {

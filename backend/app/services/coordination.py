@@ -1,35 +1,32 @@
 """Coordination service for requests, holds, and resource allocation."""
 
-from typing import Optional, List, Dict, Any
-from uuid import UUID
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_
 import hashlib
 import json
+from datetime import datetime, timedelta, timezone
+from typing import Any
+from uuid import UUID
 
-from app.models.incident import Incident, IncidentState
-from app.models.coordination import Request, Hold, HoldAllocation, RequestState, RequestKind, HoldState
-from app.models.facility import ResourceCapacity, OperationalStatus
-from app.models.user import User
-from app.repositories.coordination import CoordinationRepository
-from app.repositories.incident import IncidentRepository
-from app.repositories.events import EventRepository
-from app.repositories.facility import FacilityRepository
-from app.schemas.request import RequestCreate, RequestAcceptRequest, RequestRejectRequest
-from app.schemas.hold import HoldRenewRequest, HoldReleaseRequest
-from app.core.errors import (
-    NotFoundError,
-    ForbiddenError,
-    StaleVersionError,
-    RequestExpiredError,
-    HoldExpiredError,
-    CapacityConflictError,
-    InvalidTransitionError,
-    IdempotencyMismatchError,
-)
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.clock import get_server_time_utc
 from app.core.config import settings
-from datetime import datetime, timezone, timedelta
+from app.core.errors import (
+    CapacityConflictError,
+    HoldExpiredError,
+    InvalidTransitionError,
+    NotFoundError,
+    RequestExpiredError,
+    StaleVersionError,
+)
+from app.models.coordination import Hold, HoldState, Request, RequestKind, RequestState
+from app.models.incident import Incident, IncidentState
+from app.models.user import User
+from app.repositories.coordination import CoordinationRepository
+from app.repositories.events import EventRepository
+from app.repositories.facility import FacilityRepository
+from app.repositories.incident import IncidentRepository
+from app.schemas.hold import HoldReleaseRequest, HoldRenewRequest
+from app.schemas.request import RequestAcceptRequest, RequestCreate, RequestRejectRequest
 
 
 class CoordinationService:
@@ -88,6 +85,7 @@ class CoordinationService:
 
         # Get rank snapshot for bundle
         from app.models.incident import RankSnapshot
+
         rank_snapshot = await self.session.get(RankSnapshot, data.rank_snapshot_id)
         if not rank_snapshot or rank_snapshot.incident_id != incident_id:
             raise NotFoundError("Rank snapshot not found")
@@ -153,7 +151,7 @@ class CoordinationService:
         data: RequestAcceptRequest,
         actor: User,
         idempotency_key: str,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Accept request (hospital) - atomic allocation."""
         request_hash = self._hash_request(data.model_dump())
         existing = await self.coord_repo.check_idempotency(
@@ -239,20 +237,15 @@ class CoordinationService:
         hold_duration = min(hold_min_seconds, hold_max_seconds)
         expires_at = server_time + timedelta(seconds=hold_duration)
 
-        # Create hold with allocations
-        allocations = [
-            {"resource_type": rt, "units": units}
-            for rt, units in request.bundle.items()
-        ]
+        # Create hold (allocations are recorded atomically with the hold)
         hold = await self.coord_repo.create_hold(
             incident_id=incident.id,
             facility_id=request.facility_id,
             request_id=request.id,
             expires_at=expires_at,
-            allocations=allocations,
         )
 
-        # Allocate bundle (decrement capacity)
+        # Record bundle allocations (all-or-nothing; no physical count change yet)
         await self.coord_repo.allocate_bundle(hold, request.bundle)
 
         # Update request state
@@ -483,9 +476,28 @@ class CoordinationService:
         await self.session.commit()
         return hold
 
+    async def consume_hold_capacity(self, hold: Hold) -> bool:
+        """Consume a hold exactly once (handover).
+
+        Returns True when the confirmed free count was decremented, False when
+        the accounting could not be reconciled. The clinical handover itself is
+        never blocked by accounting; the incident records an explicit
+        UNRECONCILED accounting status in that case.
+        """
+        if hold.state == HoldState.CONSUMED:
+            raise InvalidTransitionError("Hold already consumed")
+        if hold.state != HoldState.ACTIVE:
+            raise InvalidTransitionError("Hold not active")
+
+        server_time = await get_server_time_utc(self.session)
+        if server_time >= hold.expires_at:
+            raise HoldExpiredError()
+
+        return await self.coord_repo.consume_hold_capacity(hold)
+
     async def _build_bundle_for_facility(
         self, facility_id: UUID, incident: Incident
-    ) -> Dict[str, int]:
+    ) -> dict[str, int]:
         """Build resource bundle for facility based on pathway."""
         if not incident.clinical_payload:
             return {}

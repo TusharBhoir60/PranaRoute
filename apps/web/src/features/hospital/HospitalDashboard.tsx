@@ -2,8 +2,6 @@ import { Shield, AlertTriangle, Clock, CheckCircle, XCircle, RefreshCw } from 'l
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
-import { Incident } from '@/api/types'
-import LoadingSpinner from '@/components/LoadingSpinner'
 
 const STATE_COLORS: Record<string, string> = {
   PENDING: 'bg-warning-50 text-warning-700 border-warning-200',

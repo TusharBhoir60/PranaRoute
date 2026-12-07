@@ -1,18 +1,18 @@
 """Events routes."""
 
 from uuid import UUID
-from fastapi import APIRouter, Depends, Request, Query, HTTPException
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
-from app.services.auth import AuthService
-from app.schemas.events import EventsListResponse, EventResponse
-from app.models.user import User
 from app.core.auth import get_current_user_id
+from app.core.database import get_db
 from app.core.errors import ForbiddenError
-from app.repositories.base import BaseRepository
 from app.models.events import IncidentEvent
-from sqlalchemy import select
+from app.models.user import User
+from app.repositories.base import BaseRepository
+from app.schemas.events import EventResponse, EventsListResponse
 
 router = APIRouter(prefix="/incidents", tags=["events"])
 
@@ -33,6 +33,7 @@ async def get_current_user(
 def check_permission(user: User, permission: str) -> None:
     """Check if user has permission."""
     from app.core.auth import has_permission
+
     if not has_permission(user.role.value, permission):
         raise ForbiddenError(f"Permission denied: {permission}")
 
@@ -49,7 +50,7 @@ async def get_events(
     """Get events for incident after sequence."""
     check_permission(current_user, "incident:events")
     # Object permission check would go here
-    
+
     result = await db.execute(
         select(IncidentEvent)
         .where(
@@ -60,9 +61,9 @@ async def get_events(
         .limit(limit)
     )
     events = result.scalars().all()
-    
+
     next_seq = after + len(events) if events else None
-    
+
     return EventsListResponse(
         events=[EventResponse.model_validate(e) for e in events],
         next_sequence=next_seq,

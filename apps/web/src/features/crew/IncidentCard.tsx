@@ -1,5 +1,5 @@
-import { MapPin, Clock, AlertTriangle, CheckCircle, XCircle, ChevronRight, HeartPulse, Ambulance, Hospital, Flag } from 'lucide-react'
-import { Incident, RankResponse, RankedFacility } from '@/api/types'
+import { MapPin, Clock, CheckCircle, XCircle, HeartPulse, Ambulance, Hospital, Flag } from 'lucide-react'
+import { Incident, RankResponse } from '@/api/types'
 import { formatDistanceToNow } from 'date-fns'
 
 interface IncidentCardProps {

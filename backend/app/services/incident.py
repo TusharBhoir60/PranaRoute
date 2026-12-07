@@ -1,31 +1,28 @@
 """Incident service."""
 
-from typing import Optional, List
 from uuid import UUID
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
 
-from app.models.incident import Incident, ClinicalPayload, IncidentState
-from app.models.user import User
-from app.repositories.incident import IncidentRepository
-from app.repositories.events import EventRepository
-from app.schemas.incident import (
-    IncidentCreate,
-    IncidentIntakeRequest,
-    IncidentEnRouteRequest,
-    IncidentDestinationRequest,
-    IncidentVitalsRequest,
-    IncidentArriveRequest,
-    IncidentHandoverRequest,
-    IncidentCancelRequest,
-)
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.errors import (
-    NotFoundError,
-    ForbiddenError,
-    StaleVersionError,
     InvalidTransitionError,
+    NotFoundError,
+    StaleVersionError,
 )
-from app.core.clock import get_server_time_utc
+from app.models.incident import ClinicalPayload, Incident, IncidentState
+from app.models.user import User
+from app.repositories.events import EventRepository
+from app.repositories.incident import IncidentRepository
+from app.schemas.incident import (
+    IncidentArriveRequest,
+    IncidentCancelRequest,
+    IncidentCreate,
+    IncidentDestinationRequest,
+    IncidentEnRouteRequest,
+    IncidentHandoverRequest,
+    IncidentIntakeRequest,
+    IncidentVitalsRequest,
+)
 
 
 class IncidentService:
@@ -154,7 +151,8 @@ class IncidentService:
 
         # Check if converting an alternate offer
         if data.offer_request_id:
-            from app.models.coordination import Request, RequestState, RequestKind
+            from app.models.coordination import Request, RequestKind, RequestState
+
             offer = await self.session.get(Request, data.offer_request_id)
             if not offer or offer.incident_id != incident_id:
                 raise NotFoundError("Offer not found")
@@ -236,6 +234,7 @@ class IncidentService:
             raise InvalidTransitionError("Incident must be EN_ROUTE")
 
         from datetime import datetime, timezone
+
         incident.state = IncidentState.ARRIVED
         incident.arrived_at = datetime.now(timezone.utc)
         incident.state_version += 1
@@ -246,7 +245,9 @@ class IncidentService:
             event_type="incident.arrived",
             state_version=incident.state_version,
             payload={
-                "facility_id": str(incident.destination_facility_id) if incident.destination_facility_id else None,
+                "facility_id": str(incident.destination_facility_id)
+                if incident.destination_facility_id
+                else None,
             },
         )
 
@@ -271,6 +272,7 @@ class IncidentService:
             raise InvalidTransitionError("Handover requires acknowledgement")
 
         from datetime import datetime, timezone
+
         incident.state = IncidentState.HANDED_OVER
         incident.handed_over_at = datetime.now(timezone.utc)
         incident.state_version += 1
@@ -286,9 +288,7 @@ class IncidentService:
         await self.session.commit()
         return incident
 
-    async def cancel(
-        self, incident_id: UUID, data: IncidentCancelRequest, actor: User
-    ) -> Incident:
+    async def cancel(self, incident_id: UUID, data: IncidentCancelRequest, actor: User) -> Incident:
         """Cancel incident."""
         incident = await self.incident_repo.lock_incident(incident_id)
         if not incident:
@@ -301,6 +301,7 @@ class IncidentService:
             raise InvalidTransitionError("Cannot cancel in current state")
 
         from datetime import datetime, timezone
+
         incident.state = IncidentState.CANCELLED
         incident.cancelled_at = datetime.now(timezone.utc)
         incident.state_version += 1
@@ -316,10 +317,10 @@ class IncidentService:
         await self.session.commit()
         return incident
 
-    async def get_incident(self, incident_id: UUID) -> Optional[Incident]:
+    async def get_incident(self, incident_id: UUID) -> Incident | None:
         """Get incident with relations."""
         return await self.incident_repo.get_with_relations(incident_id)
 
-    async def list_incidents_for_crew(self, crew_id: UUID) -> List[Incident]:
+    async def list_incidents_for_crew(self, crew_id: UUID) -> list[Incident]:
         """List active incidents for crew."""
         return await self.incident_repo.get_active_for_crew(crew_id)

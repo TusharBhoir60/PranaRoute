@@ -1,8 +1,18 @@
-from functools import lru_cache
-from pathlib import Path
-from typing import List, Optional
+"""Application settings.
 
-from pydantic import Field, field_validator
+Single source of truth for runtime configuration. Field names are lowercase
+Python attributes; environment variables are matched case-insensitively so
+``DATABASE_URL``, ``database_url`` and ``Database_Url`` all work.
+
+Demo parameters (readiness forecast, ETT, hold windows) are synthetic
+assumptions from docs/02-design/ALGORITHM_DESIGN.md. They are not calibrated
+and must not be presented as clinical effectiveness.
+"""
+
+import math
+from functools import lru_cache
+
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,74 +20,126 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
-        case_sensitive=True,
+        case_sensitive=False,
         extra="ignore",
     )
 
     # Application
-    APP_ENV: str = Field(default="demo", description="Environment name")
-    DEMO_MODE: bool = Field(default=True, description="Demo mode flag")
-    SECRET_KEY: str = Field(
+    app_env: str = Field(default="demo", description="Environment name")
+    demo_mode: bool = Field(default=True, description="Demo mode flag")
+    app_debug: bool = Field(default=True, description="Expose OpenAPI docs")
+    secret_key: str = Field(
         default="dev-secret-change-in-production",
-        description="Secret key for JWT signing",
+        description="Secret key for JWT/session signing",
     )
-    ALGORITHM: str = Field(default="HS256", description="JWT algorithm")
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=30, description="Access token expiry")
+    algorithm: str = Field(default="HS256", description="JWT algorithm")
+    session_max_age_seconds: int = Field(
+        default=1800, description="Session/access token lifetime in seconds"
+    )
+    session_cookie_name: str = Field(
+        default="pranaroute_session", description="Session cookie name"
+    )
 
     # Database
-    DATABASE_URL: str = Field(
-        default="postgresql+psycopg://pranaroute:pranaroute@localhost:5432/pranaroute",
+    database_url: str = Field(
+        default="postgresql+psycopg://pranaroute:pranaroute@localhost:5433/pranaroute",
+        validation_alias=AliasChoices("database_url"),
         description="PostgreSQL connection URL",
     )
 
-    # Redis (optional)
-    REDIS_URL: Optional[str] = Field(
-        default=None, description="Redis connection URL"
-    )
+    # Redis (optional cache/pub-sub only; never a capacity authority)
+    redis_url: str | None = Field(default=None, description="Redis connection URL")
 
     # CORS
-    ALLOWED_ORIGINS: List[str] = Field(
-        default=["http://localhost:5173"], description="Allowed CORS origins"
+    allowed_origins: list[str] = Field(
+        default=["http://localhost:5173"],
+        validation_alias=AliasChoices("allowed_origins"),
+        description="Allowed CORS origins",
     )
 
     # Coordination parameters
-    REQUEST_TTL_SECONDS: int = Field(default=60, description="Request TTL in seconds")
-    HOLD_MIN_SECONDS: int = Field(default=1200, description="Minimum hold duration")
-    HOLD_ETA_BUFFER_SECONDS: int = Field(default=600, description="ETA buffer for hold")
-    HOLD_MAX_SECONDS: int = Field(default=3600, description="Maximum hold duration")
-
-    # Routing
-    ROUTING_PROVIDER: str = Field(default="fixture", description="Routing provider")
-
-    # Policy and ruleset versions
-    POLICY_VERSION: str = Field(default="demo-v1", description="Policy version")
-    RULESET_VERSION: str = Field(
-        default="suspected-stemi-demo-v1", description="Ruleset version"
+    request_timeout_seconds: int = Field(
+        default=60,
+        validation_alias=AliasChoices("request_timeout_seconds", "request_ttl_seconds"),
+        description="Pending request TTL in seconds",
+    )
+    hold_initial_min_seconds: int = Field(
+        default=1200,
+        validation_alias=AliasChoices("hold_initial_min_seconds", "hold_min_seconds"),
+        description="Minimum hold duration in seconds",
+    )
+    hold_eta_buffer_seconds: int = Field(
+        default=600,
+        validation_alias=AliasChoices("hold_eta_buffer_seconds"),
+        description="ETA buffer added to hold duration",
+    )
+    hold_max_seconds: int = Field(
+        default=3600,
+        validation_alias=AliasChoices("hold_max_seconds"),
+        description="Maximum hold duration in seconds",
     )
 
-    @field_validator("DEMO_MODE", mode="before")
+    # Routing
+    routing_provider: str = Field(default="fixture", description="Routing provider")
+
+    # Policy and ruleset versions
+    policy_version: str = Field(default="demo-v1", description="Policy version")
+    ruleset_version: str = Field(default="suspected-stemi-demo-v1", description="Ruleset version")
+
+    # Readiness forecast (synthetic demo parameters, see ALGORITHM_DESIGN.md)
+    readiness_reliability_weight: float = Field(
+        default=1.0,
+        ge=0.0,
+        le=1.0,
+        description="Reporting reliability weight r in [0,1]",
+    )
+    readiness_decay_lambda: float = Field(
+        default=math.log(2) / 45,
+        ge=0.0,
+        description="Readiness decay constant per minute (ln(2)/45 in demo)",
+    )
+    readiness_quality_high_minutes: int = Field(
+        default=30, description="Observation age (minutes) at or below which quality is HIGH"
+    )
+    readiness_quality_low_minutes: int = Field(
+        default=90, description="Observation age (minutes) above which quality is LOW"
+    )
+    readiness_prior_open: float = Field(
+        default=0.95, ge=0.0, le=1.0, description="Report-implied readiness for an open resource"
+    )
+    readiness_prior_full: float = Field(
+        default=0.05, ge=0.0, le=1.0, description="Report-implied readiness for a full resource"
+    )
+    readiness_prior_degraded: float = Field(
+        default=0.4, ge=0.0, le=1.0, description="Report-implied readiness for a degraded resource"
+    )
+    readiness_prior_default: float = Field(
+        default=0.5, ge=0.0, le=1.0, description="Neutral historical prior pi"
+    )
+
+    @field_validator("demo_mode", mode="before")
     @classmethod
     def parse_demo_mode(cls, v):
         if isinstance(v, str):
             return v.lower() in ("true", "1", "yes", "on")
         return bool(v)
 
-    @field_validator("ALLOWED_ORIGINS", mode="before")
+    @field_validator("allowed_origins", mode="before")
     @classmethod
     def parse_origins(cls, v):
         if isinstance(v, str):
             return [o.strip() for o in v.split(",") if o.strip()]
         return v
 
-    @field_validator("APP_ENV")
+    @field_validator("app_env")
     @classmethod
     def validate_app_env(cls, v):
-        if v not in ("demo", "test", "staging"):
-            raise ValueError("APP_ENV must be demo, test, or staging")
+        if v not in ("demo", "test", "staging", "production"):
+            raise ValueError("app_env must be demo, test, staging or production")
         return v
 
     def is_demo(self) -> bool:
-        return self.APP_ENV == "demo" and self.DEMO_MODE
+        return self.app_env == "demo" and self.demo_mode
 
 
 @lru_cache

@@ -1,9 +1,10 @@
 """Event schemas."""
 
-from typing import Optional, List, Dict, Any
-from uuid import UUID
-from pydantic import BaseModel, Field, ConfigDict
 from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
 
 
 class EventResponse(BaseModel):
@@ -14,13 +15,13 @@ class EventResponse(BaseModel):
     event_type: str
     state_version: int
     created_at: datetime
-    payload: Dict[str, Any]
+    payload: dict[str, Any]
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 
 
 class EventsListResponse(BaseModel):
     """Events list response."""
 
-    events: List[EventResponse]
-    next_sequence: Optional[int] = None
+    events: list[EventResponse]
+    next_sequence: int | None = None
     model_config = ConfigDict(extra="forbid")
