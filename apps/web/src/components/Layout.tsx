@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useAuthStore } from '@/features/auth/store'
 import { api } from '@/api/client'
 import { UserRole } from '@/api/types'
+import { ConnectionStatusIndicator, StaleDataBanner, ConnectionModeToggle } from './ConnectionStatus'
 
 interface LayoutProps {
   user: {
@@ -112,7 +113,7 @@ export default function Layout({ user }: LayoutProps) {
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top bar */}
         <header className="sticky top-0 z-30 bg-white border-b border-gray-200">
-          <div className="flex items-center justify-between h-16 px-4">
+          <div className="flex items-center justify-between h-16 px-4 gap-4">
             {/* Mobile menu button */}
             <button
               className="lg:hidden p-2 rounded-lg text-gray-600 hover:bg-gray-100"
@@ -124,9 +125,15 @@ export default function Layout({ user }: LayoutProps) {
             </button>
 
             {/* Page title */}
-            <h2 className="text-lg font-semibold text-gray-900 lg:ml-4">
+            <h2 className="text-lg font-semibold text-gray-900 lg:ml-4 flex-1 truncate">
               {navItems.find((n) => n.path === window.location.pathname)?.label || 'Dashboard'}
             </h2>
+
+            {/* Connection status & mode toggle */}
+            <div className="flex items-center gap-2 shrink-0">
+              <ConnectionStatusIndicator />
+              <ConnectionModeToggle />
+            </div>
 
             {/* User menu */}
             <div className="relative">
@@ -156,6 +163,9 @@ export default function Layout({ user }: LayoutProps) {
             </div>
           </div>
         </header>
+
+        {/* Stale data banner */}
+        <StaleDataBanner onRefresh={() => window.location.reload()} />
 
         {/* Content */}
         <main className="flex-1 p-4 lg:p-6 overflow-auto">
