@@ -1,25 +1,21 @@
 """Ranking service for hospital selection and ETT calculation."""
 
-from typing import List, Dict, Any, Optional
+from datetime import datetime, timezone
+from typing import Any
 from uuid import UUID
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_
-from sqlalchemy.orm import selectinload
 
-from app.models.incident import Incident, RankSnapshot, ClinicalPayload
-from app.models.facility import Facility, Capability, ResourceCapacity, OperationalStatus
-from app.models.coordination import Request, RequestState
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.clock import get_server_time_utc
+from app.core.errors import NotFoundError, StaleVersionError
+from app.models.facility import Facility
+from app.models.incident import RankSnapshot
 from app.models.user import User
+from app.repositories.events import EventRepository
 from app.repositories.facility import FacilityRepository
 from app.repositories.incident import IncidentRepository
 from app.repositories.readiness import ReadinessRepository, calculate_ett
-from app.repositories.events import EventRepository
-from app.schemas.ranking import RankRequest, RankResponse, RankedFacility, ExcludedFacility
-from app.core.errors import NotFoundError, StaleVersionError
-from app.core.clock import get_server_time_utc
-from app.core.config import settings
-from datetime import datetime, timezone
-import json
+from app.schemas.ranking import ExcludedFacility, RankedFacility, RankRequest, RankResponse
 
 
 class RankingService:
@@ -32,7 +28,9 @@ class RankingService:
         self.readiness_repo = ReadinessRepository(session)
         self.event_repo = EventRepository(session)
 
-    async def rank_hospitals(self, incident_id: UUID, data: RankRequest, actor: User) -> RankResponse:
+    async def rank_hospitals(
+        self, incident_id: UUID, data: RankRequest, actor: User
+    ) -> RankResponse:
         """Rank eligible hospitals for incident."""
         incident = await self.incident_repo.lock_incident(incident_id)
         if not incident:
@@ -64,21 +62,25 @@ class RankingService:
             # Check capability gate
             capability_check = await self._check_capability(facility, pathway_code)
             if not capability_check.eligible:
-                excluded.append(ExcludedFacility(
-                    facility_id=facility.id,
-                    facility_name=facility.display_name,
-                    exclusion_codes=capability_check.exclusion_codes,
-                ))
+                excluded.append(
+                    ExcludedFacility(
+                        facility_id=facility.id,
+                        facility_name=facility.display_name,
+                        exclusion_codes=capability_check.exclusion_codes,
+                    )
+                )
                 continue
 
             # Get route (fixture for now)
             route = await self._get_fixture_route(incident.location_ref, facility)
             if not route:
-                excluded.append(ExcludedFacility(
-                    facility_id=facility.id,
-                    facility_name=facility.display_name,
-                    exclusion_codes=["NO_ROUTE"],
-                ))
+                excluded.append(
+                    ExcludedFacility(
+                        facility_id=facility.id,
+                        facility_name=facility.display_name,
+                        exclusion_codes=["NO_ROUTE"],
+                    )
+                )
                 continue
 
             # Calculate readiness forecast
@@ -90,7 +92,7 @@ class RankingService:
             # Calculate ETT
             door_minutes = 3  # Fixed for MVP
             fallback = await self._get_fallback(facility, pathway_code, incident_id)
-            
+
             success_min, failure_min, ett_min, has_fallback = calculate_ett(
                 travel_minutes=route["travel_minutes"],
                 door_minutes=door_minutes,
@@ -99,33 +101,37 @@ class RankingService:
                 fallback_door_minutes=fallback["door_minutes"] if fallback else None,
             )
 
-            ranked.append(RankedFacility(
-                facility_id=facility.id,
-                facility_name=facility.display_name,
-                travel_minutes=route["travel_minutes"],
-                travel_distance_meters=route["distance_meters"],
-                route_geometry_ref=route.get("geometry_ref"),
-                route_source=route["source"],
-                route_observed_at=route["observed_at"],
-                data_quality=quality,
-                p_arrival=round(p_arrival, 3),
-                door_minutes=door_minutes,
-                success_minutes=success_min,
-                failure_minutes=failure_min,
-                ett_minutes=ett_min,
-                fallback_facility_id=fallback["facility_id"] if fallback else None,
-                status="PRIMARY" if len(ranked) == 0 else "ALTERNATE",
-                exclusion_codes=[],
-                policy_version="v4",
-                ruleset_version="v4",
-            ))
+            ranked.append(
+                RankedFacility(
+                    facility_id=facility.id,
+                    facility_name=facility.display_name,
+                    travel_minutes=route["travel_minutes"],
+                    travel_distance_meters=route["distance_meters"],
+                    route_geometry_ref=route.get("geometry_ref"),
+                    route_source=route["source"],
+                    route_observed_at=route["observed_at"],
+                    data_quality=quality,
+                    p_arrival=round(p_arrival, 3),
+                    door_minutes=door_minutes,
+                    success_minutes=success_min,
+                    failure_minutes=failure_min,
+                    ett_minutes=ett_min,
+                    fallback_facility_id=fallback["facility_id"] if fallback else None,
+                    status="PRIMARY" if len(ranked) == 0 else "ALTERNATE",
+                    exclusion_codes=[],
+                    policy_version="v4",
+                    ruleset_version="v4",
+                )
+            )
 
         # Sort by ETT (deterministic tie-breaking)
-        ranked.sort(key=lambda x: (
-            x.ett_minutes if x.ett_minutes is not None else float('inf'),
-            x.travel_minutes,
-            str(x.facility_id),
-        ))
+        ranked.sort(
+            key=lambda x: (
+                x.ett_minutes if x.ett_minutes is not None else float("inf"),
+                x.travel_minutes,
+                str(x.facility_id),
+            )
+        )
 
         # Update statuses
         for i, r in enumerate(ranked):
@@ -141,7 +147,9 @@ class RankingService:
             incident_id=incident_id,
             destination_revision=incident.destination_revision,
             input_version_refs={
-                "clinical_payload_version": incident.clinical_payload.version if incident.clinical_payload else 1,
+                "clinical_payload_version": incident.clinical_payload.version
+                if incident.clinical_payload
+                else 1,
                 "facility_capabilities_version": "latest",
                 "readiness_reports_version": "latest",
             },
@@ -216,7 +224,7 @@ class RankingService:
 
     async def _get_fixture_route(
         self, location_ref: str, facility: Facility
-    ) -> Optional[Dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         """Get fixture route (simplified for MVP)."""
         # In reality, this would call the routing adapter
         # For MVP, return synthetic route
@@ -230,7 +238,7 @@ class RankingService:
 
     async def _get_fallback(
         self, facility: Facility, pathway_code: str, incident_id: UUID
-    ) -> Optional[Dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         """Get fallback facility for failure branch."""
         # Simplified - return next best facility
         # In reality, would re-rank excluding current facility
@@ -238,6 +246,6 @@ class RankingService:
 
 
 class CapabilityCheck:
-    def __init__(self, eligible: bool, exclusion_codes: List[str]):
+    def __init__(self, eligible: bool, exclusion_codes: list[str]):
         self.eligible = eligible
         self.exclusion_codes = exclusion_codes

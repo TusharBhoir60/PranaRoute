@@ -1,16 +1,17 @@
 """Hold routes."""
 
 from uuid import UUID
-from fastapi import APIRouter, Depends, Request, Header, HTTPException
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
-from app.services.coordination import CoordinationService
-from app.schemas.hold import HoldResponse, HoldRenewRequest, HoldReleaseRequest
-from app.models.user import User
 from app.core.auth import get_current_user_id
+from app.core.database import get_db
 from app.core.errors import ForbiddenError
+from app.models.user import User
 from app.repositories.base import BaseRepository
+from app.schemas.hold import HoldReleaseRequest, HoldRenewRequest, HoldResponse
+from app.services.coordination import CoordinationService
 
 router = APIRouter(prefix="/holds", tags=["holds"])
 
@@ -31,6 +32,7 @@ async def get_current_user(
 def check_permission(user: User, permission: str) -> None:
     """Check if user has permission."""
     from app.core.auth import has_permission
+
     if not has_permission(user.role.value, permission):
         raise ForbiddenError(f"Permission denied: {permission}")
 
@@ -47,7 +49,7 @@ async def renew_hold(
     """Renew hold (hospital)."""
     check_permission(current_user, "hold:renew")
     # Object permission check
-    
+
     service = CoordinationService(db)
     hold = await service.renew_hold(hold_id, data, current_user, idempotency_key)
     return HoldResponse.model_validate(hold)
@@ -65,7 +67,7 @@ async def release_hold(
     """Release hold (crew or hospital)."""
     check_permission(current_user, "hold:release")
     # Object permission check
-    
+
     service = CoordinationService(db)
     hold = await service.release_hold(hold_id, data, current_user, idempotency_key)
     return HoldResponse.model_validate(hold)

@@ -1,16 +1,28 @@
-"""Readiness repository for forecast and reliability."""
+"""Readiness repository for forecast and reliability.
 
-from typing import Optional, List, Dict, Any
-from uuid import UUID
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_
-from sqlalchemy.orm import selectinload
+Implements the documented forecast (docs/02-design/ALGORITHM_DESIGN.md):
 
-from app.models.facility import ReadinessReport, ReadinessDisposition, OperationalStatus, ReadinessSource
-from app.models.coordination import ResourceCapacity
-from app.core.config import settings
-from datetime import datetime, timezone
+    p0_eff      = r*p0 + (1-r)*pi
+    p_arrival   = pi + (p0_eff-pi)*exp(-lambda*(age+ETA))
+
+`pi` is the historical prior, `p0` the report-implied readiness, `r` the
+reporting reliability weight and `lambda` the per-minute decay constant.
+Forecasts are synthetic demonstrations: a forecast is never an
+acknowledgement, a confirmed count, or a clinical claim.
+"""
+
 import math
+from datetime import datetime
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.models.facility import (
+    OperationalStatus,
+    ReadinessDisposition,
+    ReadinessReport,
+)
 
 
 class ReadinessRepository:
@@ -19,9 +31,7 @@ class ReadinessRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def get_latest_report(
-        self, facility_id: UUID, resource_type: str
-    ) -> Optional[ReadinessReport]:
+    async def get_latest_report(self, facility_id, resource_type: str) -> ReadinessReport | None:
         """Get latest accepted readiness report."""
         result = await self.session.execute(
             select(ReadinessReport)
@@ -37,66 +47,78 @@ class ReadinessRepository:
 
     async def calculate_p_arrival(
         self,
-        facility_id: UUID,
+        facility_id,
         resource_type: str,
         eta_minutes: int,
         server_time: datetime,
     ) -> tuple[float, str, datetime, str]:
-        """
-        Calculate forecast readiness at arrival.
-        
+        """Calculate forecast readiness at arrival.
+
         Returns: (p_arrival, data_quality, observed_at, source)
         """
+        prior = settings.readiness_prior_default
+
+        if eta_minutes is None or eta_minutes < 0:
+            # Invalid ETA -> prior only, quality unknown (no fabricated score).
+            return prior, "UNKNOWN", server_time, "NO_REPORT"
+
         report = await self.get_latest_report(facility_id, resource_type)
-        
+
         if not report:
-            # No report - use prior (unknown)
-            return 0.5, "UNKNOWN", server_time, "NO_REPORT"
+            # No report - prior only, explicitly unknown quality.
+            return prior, "UNKNOWN", server_time, "NO_REPORT"
 
-        # Calculate age in minutes
+        # Use source observation time (not receive time).
         observed_at = report.observed_at or report.received_at
-        age_minutes = (server_time - observed_at).total_seconds() / 60
-        
-        # Get implied probability from report
-        if report.count is not None and report.count > 0:
-            # Report implies some readiness
-            p0 = min(1.0, max(0.0, report.count / 10.0))  # Simplified
-        else:
-            # Operational status based
-            if report.operational_status == OperationalStatus.OPEN:
-                p0 = 0.8
-            elif report.operational_status == OperationalStatus.DEGRADED:
-                p0 = 0.4
-            else:
-                p0 = 0.0
+        source = report.source.value
 
-        # Historical prior (simplified - in reality would be computed from history)
-        pi = 0.5  # Neutral prior
-        
-        # Reliability weight
+        if observed_at is None:
+            return prior, "UNKNOWN", server_time, source
+
+        if observed_at.tzinfo is None:
+            observed_at = observed_at.replace(tzinfo=server_time.tzinfo)
+
+        age_minutes = (server_time - observed_at).total_seconds() / 60
+
+        if age_minutes < 0:
+            # Implausible future observation -> reject, prior only.
+            return prior, "UNKNOWN", observed_at, source
+
+        # Report-implied readiness p0 (synthetic demo defaults).
+        if report.operational_status == OperationalStatus.OPEN:
+            p0 = settings.readiness_prior_open
+        elif report.operational_status == OperationalStatus.DEGRADED:
+            p0 = settings.readiness_prior_degraded
+        else:
+            p0 = settings.readiness_prior_full
+
+        # Reliability weight r and decay lambda.
         r = settings.readiness_reliability_weight
-        
-        # Effective p0
-        p0_eff = r * p0 + (1 - r) * pi
-        
-        # Decay
         lambda_decay = settings.readiness_decay_lambda
+
+        if not math.isfinite(lambda_decay) or lambda_decay < 0:
+            return prior, "UNKNOWN", observed_at, source
+
+        p0_eff = r * p0 + (1 - r) * prior
+
         total_time = age_minutes + eta_minutes
-        p_arrival = pi + (p0_eff - pi) * math.exp(-lambda_decay * total_time)
-        
-        # Clamp
+        p_arrival = prior + (p0_eff - prior) * math.exp(-lambda_decay * total_time)
+
+        if not math.isfinite(p_arrival):
+            return prior, "UNKNOWN", observed_at, source
+
         p_arrival = max(0.0, min(1.0, p_arrival))
-        
-        # Determine data quality
+
+        # Data quality from observation age.
         if age_minutes <= settings.readiness_quality_high_minutes:
             quality = "HIGH"
         elif age_minutes > settings.readiness_quality_low_minutes:
             quality = "LOW"
         else:
             quality = "MEDIUM"
-            
-        # Check for conflicts (simplified)
-        recent_reports = await self.session.execute(
+
+        # A conflicting report degrades confidence.
+        conflict = await self.session.execute(
             select(ReadinessReport)
             .where(
                 ReadinessReport.facility_id == facility_id,
@@ -105,49 +127,70 @@ class ReadinessRepository:
             )
             .limit(1)
         )
-        if recent_reports.scalar_one_or_none():
+        if conflict.scalar_one_or_none():
             quality = "LOW"
 
-        return p_arrival, quality, observed_at, report.source.value
+        return p_arrival, quality, observed_at, source
 
     async def get_prior_readiness(
-        self, facility_id: UUID, resource_type: str, time_window_minutes: int = 60
+        self, facility_id, resource_type: str, time_window_minutes: int = 60
     ) -> float:
-        """Get historical prior readiness rate (simplified)."""
-        # In reality, this would query historical outcomes
-        # For MVP, return a neutral prior
-        return 0.5
+        """Get historical prior readiness rate (demo: neutral prior)."""
+        return settings.readiness_prior_default
+
+
+def _round_half_up(value: float) -> int:
+    """Round to nearest integer, halves away from zero (deterministic)."""
+    return math.floor(value + 0.5) if value >= 0 else -math.floor(-value + 0.5)
 
 
 def calculate_ett(
     travel_minutes: int,
     door_minutes: int,
     p_arrival: float,
-    fallback_travel_minutes: Optional[int] = None,
-    fallback_door_minutes: Optional[int] = None,
+    fallback_travel_minutes: int | None = None,
+    fallback_door_minutes: int | None = None,
     detection_retriage_minutes: int = 10,
-) -> tuple[Optional[int], Optional[int], Optional[int], bool]:
-    """
-    Calculate ETT with success/failure branches.
-    
+) -> tuple[int | None, int | None, int | None, bool]:
+    """Calculate ETT with success/failure branches.
+
+    T_success = travel + door
+    T_failure = travel + detection_retriage + fallback_travel + fallback_door
+    ETT       = p*T_success + (1-p)*T_failure
+
+    Without a resolved backup there is no finite ETT (unresolved risk).
     Returns: (success_minutes, failure_minutes, ett_minutes, has_fallback)
     """
+    if travel_minutes is None or door_minutes is None:
+        return None, None, None, False
     if travel_minutes < 0 or door_minutes < 0:
         return None, None, None, False
 
+    # Clamp finite probability inputs into [0,1]; reject NaN/Infinity.
+    if p_arrival is None or not math.isfinite(p_arrival):
+        p = 0.0
+    else:
+        p = max(0.0, min(1.0, float(p_arrival)))
+
     t_success = travel_minutes + door_minutes
-    
-    has_fallback = fallback_travel_minutes is not None and fallback_door_minutes is not None
-    
-    if has_fallback and fallback_travel_minutes >= 0 and fallback_door_minutes >= 0:
+
+    has_fallback = (
+        fallback_travel_minutes is not None
+        and fallback_door_minutes is not None
+        and fallback_travel_minutes >= 0
+        and fallback_door_minutes >= 0
+        and detection_retriage_minutes >= 0
+    )
+
+    if has_fallback:
         t_failure = (
-            travel_minutes 
-            + detection_retriage_minutes 
-            + fallback_travel_minutes 
+            travel_minutes
+            + detection_retriage_minutes
+            + fallback_travel_minutes
             + fallback_door_minutes
         )
-        ett = int(p_arrival * t_success + (1 - p_arrival) * t_failure)
+        ett = _round_half_up(p * t_success + (1 - p) * t_failure)
         return t_success, t_failure, ett, True
-    else:
-        # No fallback - unresolved risk
-        return t_success, None, None, False
+
+    # No fallback - unresolved risk, no invented finite score.
+    return t_success, None, None, False

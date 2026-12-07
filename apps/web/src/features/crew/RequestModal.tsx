@@ -1,7 +1,6 @@
 import { useState } from 'react'
-import { X, MapPin, Flag, Clock, AlertTriangle, AlertCircle, Send, Loader2 } from 'lucide-react'
+import { X, MapPin, AlertTriangle, AlertCircle, Send, Loader2 } from 'lucide-react'
 import { Incident, RankResponse } from '@/api/types'
-import { api } from '@/api/client'
 
 interface RequestModalProps {
   isOpen: boolean

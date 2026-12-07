@@ -1,17 +1,17 @@
 """Ranking routes."""
 
 from uuid import UUID
-from fastapi import APIRouter, Depends, Request, Header, HTTPException, status
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
-from app.services.ranking import RankingService
-from app.services.auth import AuthService
-from app.schemas.ranking import RankRequest, RankResponse
-from app.models.user import User
 from app.core.auth import get_current_user_id
+from app.core.database import get_db
 from app.core.errors import ForbiddenError
+from app.models.user import User
 from app.repositories.base import BaseRepository
+from app.schemas.ranking import RankRequest, RankResponse
+from app.services.ranking import RankingService
 
 router = APIRouter(prefix="/incidents", tags=["ranking"])
 
@@ -32,11 +32,14 @@ async def get_current_user(
 def check_permission(user: User, permission: str) -> None:
     """Check if user has permission."""
     from app.core.auth import has_permission
+
     if not has_permission(user.role.value, permission):
         raise ForbiddenError(f"Permission denied: {permission}")
 
 
-@router.post("/{incident_id}/rank", response_model=RankResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{incident_id}/rank", response_model=RankResponse, status_code=status.HTTP_201_CREATED
+)
 async def rank_hospitals(
     incident_id: UUID,
     data: RankRequest,
@@ -48,7 +51,7 @@ async def rank_hospitals(
     """Rank hospitals for incident."""
     check_permission(current_user, "incident:rank")
     # Object permission check would go here
-    
+
     service = RankingService(db)
     response = await service.rank_hospitals(incident_id, data, current_user)
     return response

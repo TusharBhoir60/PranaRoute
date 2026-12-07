@@ -1,14 +1,14 @@
 """Authentication routes."""
 
-from fastapi import APIRouter, Depends, Request, Response, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
-from app.services.auth import AuthService
-from app.schemas.auth import LoginRequest, LoginResponse
 from app.core.auth import get_current_user_id
+from app.core.database import get_db
 from app.models.user import User
 from app.repositories.base import BaseRepository
+from app.schemas.auth import LoginRequest, LoginResponse
+from app.services.auth import AuthService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -62,7 +62,6 @@ async def get_me(
     db: AsyncSession = Depends(get_db),
 ):
     """Get current user info."""
-    from app.core.auth import get_current_user_id
     user_id = get_current_user_id(request)
     user_repo = BaseRepository(User, db)
     user = await user_repo.get(user_id)

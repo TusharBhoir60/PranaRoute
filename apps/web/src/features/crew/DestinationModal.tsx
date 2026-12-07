@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { X, MapPin, Flag, HeartPulse, Clock, AlertTriangle, Radio, Check } from 'lucide-react'
 import { Incident, RankResponse, RankedFacility } from '@/api/types'
-import { api } from '@/api/client'
 
 const QUALITY_COLORS: Record<string, string> = {
   HIGH: 'bg-green-100 text-green-700',

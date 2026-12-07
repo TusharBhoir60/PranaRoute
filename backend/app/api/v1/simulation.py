@@ -1,14 +1,12 @@
 """Simulation routes (admin only)."""
 
-from uuid import UUID
-from fastapi import APIRouter, Depends, Request, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
-from app.services.auth import AuthService
-from app.models.user import User
 from app.core.auth import get_current_user_id
+from app.core.database import get_db
 from app.core.errors import ForbiddenError
+from app.models.user import User
 from app.repositories.base import BaseRepository
 
 router = APIRouter(prefix="/simulation", tags=["simulation"])
@@ -30,6 +28,7 @@ async def get_current_user(
 def check_permission(user: User, permission: str) -> None:
     """Check if user has permission."""
     from app.core.auth import has_permission
+
     if not has_permission(user.role.value, permission):
         raise ForbiddenError(f"Permission denied: {permission}")
 
@@ -45,10 +44,10 @@ async def reset_simulation(
 ):
     """Reset simulation state (admin only)."""
     check_permission(current_user, "admin:reset")
-    
+
     if not confirm:
         raise HTTPException(status_code=400, detail="Confirmation required")
-    
+
     # In reality, this would truncate and re-seed all demo data
     # For now, return success
     return {
@@ -69,7 +68,7 @@ async def run_simulation(
 ):
     """Run simulation (P1)."""
     check_permission(current_user, "admin:simulation")
-    
+
     # P1 feature - not implemented in MVP
     return {
         "message": "Simulation not yet implemented",

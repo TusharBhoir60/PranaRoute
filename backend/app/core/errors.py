@@ -1,10 +1,13 @@
 """Error handling and exception classes."""
 
-from typing import Any, Dict, Optional
+from typing import Any
+
+import structlog
 from fastapi import HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-import structlog
+
+from app.core.config import settings
 
 logger = structlog.get_logger()
 
@@ -45,7 +48,7 @@ class ErrorDetail(BaseModel):
     message: str = Field(..., description="Human-readable error message")
     correlation_id: str = Field(..., description="Request correlation ID for debugging")
     retryable: bool = Field(default=False, description="Whether the operation can be retried")
-    details: Optional[Dict[str, Any]] = Field(default=None, description="Additional error details")
+    details: dict[str, Any] | None = Field(default=None, description="Additional error details")
 
 
 class ErrorResponse(BaseModel):
@@ -63,7 +66,7 @@ class PranaRouteException(Exception):
         code: str,
         message: str,
         retryable: bool = False,
-        details: Optional[Dict[str, Any]] = None,
+        details: dict[str, Any] | None = None,
         status_code: int = status.HTTP_400_BAD_REQUEST,
     ):
         self.code = code
@@ -105,7 +108,12 @@ class NotFoundError(PranaRouteException):
 
 
 class InvalidInputError(PranaRouteException):
-    def __init__(self, message: str = "Invalid input", details: Optional[Dict[str, Any]] = None, correlation_id: str = ""):
+    def __init__(
+        self,
+        message: str = "Invalid input",
+        details: dict[str, Any] | None = None,
+        correlation_id: str = "",
+    ):
         super().__init__(
             code=ErrorCode.INVALID_INPUT,
             message=message,
@@ -126,7 +134,9 @@ class MissingPreconditionError(PranaRouteException):
 
 
 class StaleVersionError(PranaRouteException):
-    def __init__(self, message: str = "State version mismatch, please refresh", correlation_id: str = ""):
+    def __init__(
+        self, message: str = "State version mismatch, please refresh", correlation_id: str = ""
+    ):
         super().__init__(
             code=ErrorCode.STALE_VERSION,
             message=message,
@@ -157,7 +167,11 @@ class HoldExpiredError(PranaRouteException):
 
 
 class CapacityConflictError(PranaRouteException):
-    def __init__(self, message: str = "The requested resource bundle is no longer available", correlation_id: str = ""):
+    def __init__(
+        self,
+        message: str = "The requested resource bundle is no longer available",
+        correlation_id: str = "",
+    ):
         super().__init__(
             code=ErrorCode.CAPACITY_CONFLICT,
             message=message,
@@ -187,7 +201,9 @@ class IdempotencyMismatchError(PranaRouteException):
 
 
 class RateLimitedError(PranaRouteException):
-    def __init__(self, message: str = "Rate limited", retry_after: int = 60, correlation_id: str = ""):
+    def __init__(
+        self, message: str = "Rate limited", retry_after: int = 60, correlation_id: str = ""
+    ):
         super().__init__(
             code=ErrorCode.RATE_LIMITED,
             message=message,
@@ -222,7 +238,9 @@ class TransientFailureError(PranaRouteException):
 
 async def pranaroute_exception_handler(request: Request, exc: PranaRouteException) -> JSONResponse:
     """Handle PranaRoute exceptions."""
-    correlation_id = getattr(exc, "correlation_id", request.headers.get("X-Correlation-ID", "unknown"))
+    correlation_id = getattr(
+        exc, "correlation_id", request.headers.get("X-Correlation-ID", "unknown")
+    )
 
     error_detail = ErrorDetail(
         code=exc.code,
@@ -288,7 +306,3 @@ async def generic_exception_handler(request: Request, exc: Exception) -> JSONRes
         content=response.model_dump(),
         headers={"X-Correlation-ID": correlation_id},
     )
-
-
-# Import settings here to avoid circular import
-from app.core.config import settings

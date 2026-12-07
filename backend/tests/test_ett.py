@@ -1,8 +1,5 @@
 """ETT calculation tests - T03."""
 
-import math
-import pytest
-
 from app.repositories.readiness import calculate_ett
 
 
@@ -14,14 +11,12 @@ class TestETTCalculation:
         # Hospital A: travel 11 min, ready 55%, door 3 min
         # Hospital B: travel 16 min, ready 95%, door 3 min
         # Additional failure delay 45 min
-        
+
         # Hospital A
         travel_a = 11
         door_a = 3
         p_a = 0.55
-        fallback_travel_a = 0  # no fallback for A
-        fallback_door_a = 0
-        
+
         success_a, failure_a, ett_a, has_fallback_a = calculate_ett(
             travel_minutes=travel_a,
             door_minutes=door_a,
@@ -29,7 +24,7 @@ class TestETTCalculation:
             fallback_travel_minutes=None,
             fallback_door_minutes=None,
         )
-        
+
         assert success_a == 14  # 11 + 3
         assert failure_a is None  # no fallback
         assert ett_a is None  # no fallback -> unresolved
@@ -42,7 +37,7 @@ class TestETTCalculation:
         p_arrival = 0.95
         fallback_travel = 20
         fallback_door = 3
-        
+
         success, failure, ett, has_fallback = calculate_ett(
             travel_minutes=travel,
             door_minutes=door,
@@ -50,14 +45,14 @@ class TestETTCalculation:
             fallback_travel_minutes=fallback_travel,
             fallback_door_minutes=fallback_door,
         )
-        
+
         assert success == 19  # 16 + 3
         # failure = travel + detection_retriage + fallback_travel + fallback_door
         # = 16 + 10 + 20 + 3 = 49
         assert failure == 49
         # ett = p*success + (1-p)*failure = 0.95*19 + 0.05*49 = 18.05 + 2.45 = 20.5
-        assert ett == 21  # rounded int
-        assert has_failure is True
+        assert ett == 21  # rounded half up
+        assert has_fallback is True
 
     def test_no_backup_unresolved_risk(self):
         """No backup -> unresolved risk, no finite ETT."""
@@ -68,7 +63,7 @@ class TestETTCalculation:
             fallback_travel_minutes=None,
             fallback_door_minutes=None,
         )
-        
+
         assert success == 14
         assert failure is None
         assert ett is None
@@ -81,7 +76,7 @@ class TestETTCalculation:
         p_arrival = 0.8
         fallback_travel = 15
         fallback_door = 5
-        
+
         success, failure, ett, _ = calculate_ett(
             travel_minutes=travel,
             door_minutes=door,
@@ -89,7 +84,7 @@ class TestETTCalculation:
             fallback_travel_minutes=fallback_travel,
             fallback_door_minutes=fallback_door,
         )
-        
+
         # success = 10 + 3 = 13
         assert success == 13
         # failure = 10 + 10 + 15 + 5 = 40 (travel + detection + transfer + backup_door)
@@ -115,7 +110,7 @@ class TestETTCalculation:
             fallback_travel_minutes=15,
             fallback_door_minutes=5,
         )
-        
+
         # p_arrival > 1 should be clamped to 1
         # ett = 1.0*13 + 0.0*40 = 13
         assert ett == 13
@@ -129,7 +124,7 @@ class TestETTCalculation:
             fallback_travel_minutes=15,
             fallback_door_minutes=5,
         )
-        
+
         assert success == 13
         assert failure == 40
         # ett = 0*13 + 1*40 = 40

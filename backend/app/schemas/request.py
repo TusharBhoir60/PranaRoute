@@ -1,11 +1,12 @@
 """Request schemas."""
 
-from typing import Optional, Dict, Any
-from uuid import UUID
-from pydantic import BaseModel, Field, ConfigDict
 from datetime import datetime
+from typing import Any
+from uuid import UUID
 
-from app.models.coordination import RequestState, RequestKind
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.coordination import RequestKind, RequestState
 
 
 class RequestCreate(BaseModel):
@@ -27,14 +28,14 @@ class RequestResponse(BaseModel):
     destination_revision: int
     state: RequestState
     kind: RequestKind
-    bundle: Dict[str, Any]
+    bundle: dict[str, Any]
     expires_at: datetime
-    offer_expires_at: Optional[datetime] = None
+    offer_expires_at: datetime | None = None
     version: int
-    reason_code: Optional[str] = None
+    reason_code: str | None = None
     created_at: datetime
-    responded_at: Optional[datetime] = None
-    response_actor: Optional[str] = None
+    responded_at: datetime | None = None
+    response_actor: str | None = None
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 
 

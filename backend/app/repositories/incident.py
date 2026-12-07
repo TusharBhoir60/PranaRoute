@@ -1,17 +1,20 @@
-from datetime import datetime
 """Incident repository."""
 
-from datetime import datetime
-from typing import Optional, List
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Optional
 from uuid import UUID
+
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_
 from sqlalchemy.orm import selectinload
 
-from app.models.incident import Incident, ClinicalPayload, RankSnapshot, IncidentState
 from app.models.coordination import Request, RequestState
 from app.models.events import IncidentEvent
+from app.models.incident import ClinicalPayload, Incident, IncidentState
 from app.repositories.base import BaseRepository
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from app.models.coordination import Hold
 
 
 class IncidentRepository(BaseRepository[Incident]):
@@ -20,7 +23,7 @@ class IncidentRepository(BaseRepository[Incident]):
     def __init__(self, session: AsyncSession):
         super().__init__(Incident, session)
 
-    async def get_with_relations(self, id: UUID) -> Optional[Incident]:
+    async def get_with_relations(self, id: UUID) -> Incident | None:
         """Get incident with all relations loaded."""
         result = await self.session.execute(
             select(Incident)
@@ -36,19 +39,21 @@ class IncidentRepository(BaseRepository[Incident]):
         )
         return result.scalar_one_or_none()
 
-    async def get_active_for_crew(self, crew_id: UUID) -> List[Incident]:
+    async def get_active_for_crew(self, crew_id: UUID) -> list[Incident]:
         """Get active incidents for a crew."""
         result = await self.session.execute(
             select(Incident)
             .where(
                 Incident.crew_id == crew_id,
-                Incident.state.in_([IncidentState.CREATED, IncidentState.EN_ROUTE, IncidentState.ARRIVED]),
+                Incident.state.in_(
+                    [IncidentState.CREATED, IncidentState.EN_ROUTE, IncidentState.ARRIVED]
+                ),
             )
             .order_by(Incident.created_at.desc())
         )
         return list(result.scalars().all())
 
-    async def get_by_crew_and_state(self, crew_id: UUID, state: IncidentState) -> Optional[Incident]:
+    async def get_by_crew_and_state(self, crew_id: UUID, state: IncidentState) -> Incident | None:
         """Get incident by crew and state (for single active incident per crew)."""
         result = await self.session.execute(
             select(Incident)
@@ -61,12 +66,12 @@ class IncidentRepository(BaseRepository[Incident]):
         self,
         crew_id: UUID,
         location_ref: str,
-        pathway_code: Optional[str] = None,
-        acuity_code: Optional[str] = None,
-        fmc_at: Optional[datetime] = None,
+        pathway_code: str | None = None,
+        acuity_code: str | None = None,
+        fmc_at: datetime | None = None,
     ) -> Incident:
         """Create incident with clinical payload."""
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         incident = Incident(
             crew_id=crew_id,
@@ -89,7 +94,7 @@ class IncidentRepository(BaseRepository[Incident]):
 
         return incident
 
-    async def lock_incident(self, id: UUID) -> Optional[Incident]:
+    async def lock_incident(self, id: UUID) -> Incident | None:
         """Lock incident for update."""
         result = await self.session.execute(
             select(Incident).where(Incident.id == id).with_for_update()
@@ -103,9 +108,10 @@ class IncidentRepository(BaseRepository[Incident]):
         await self.session.flush()
         return incident
 
-    async def get_pending_request(self, incident_id: UUID) -> Optional[Request]:
+    async def get_pending_request(self, incident_id: UUID) -> Request | None:
         """Get pending request for incident."""
         from app.models.coordination import Request
+
         result = await self.session.execute(
             select(Request)
             .where(Request.incident_id == incident_id, Request.state == RequestState.PENDING)
@@ -116,6 +122,7 @@ class IncidentRepository(BaseRepository[Incident]):
     async def get_active_hold(self, incident_id: UUID) -> Optional["Hold"]:
         """Get active hold for incident."""
         from app.models.coordination import Hold, HoldState
+
         result = await self.session.execute(
             select(Hold)
             .where(Hold.incident_id == incident_id, Hold.state == HoldState.ACTIVE)
@@ -149,7 +156,3 @@ class IncidentRepository(BaseRepository[Incident]):
         self.session.add(event)
         await self.session.flush()
         return event
-
-
-# Import datetime at top level
-from datetime import datetime, timezone

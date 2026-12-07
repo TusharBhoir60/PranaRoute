@@ -1,9 +1,9 @@
 """Authentication schemas."""
 
-from typing import Optional
-from uuid import UUID
-from pydantic import BaseModel, Field, ConfigDict
 from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.user import UserRole
 
@@ -32,7 +32,7 @@ class TokenData(BaseModel):
 
     sub: str  # user ID
     role: UserRole
-    facility_id: Optional[str] = None
+    facility_id: str | None = None
     exp: int
     model_config = ConfigDict(extra="forbid")
 
@@ -43,7 +43,7 @@ class UserResponse(BaseModel):
     id: UUID
     login: str
     role: UserRole
-    facility_id: Optional[UUID] = None
+    facility_id: UUID | None = None
     active: bool
     created_at: datetime
     model_config = ConfigDict(extra="forbid", from_attributes=True)

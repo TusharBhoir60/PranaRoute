@@ -1,23 +1,20 @@
 """Readiness service for hospital capacity updates."""
 
-from typing import Optional, List
 from uuid import UUID
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import ForbiddenError
 from app.models.facility import (
     ReadinessReport,
     ReadinessSource,
-    OperationalStatus,
-    ReadinessDisposition,
     ResourceCapacity,
 )
 from app.models.user import User
-from app.repositories.facility import FacilityRepository
 from app.repositories.events import EventRepository
+from app.repositories.facility import FacilityRepository
 from app.schemas.hospital import ReadinessReportRequest, ReadinessReportResponse
-from app.core.errors import NotFoundError, ForbiddenError
-from app.core.clock import get_server_time_utc
 
 
 class ReadinessService:
@@ -41,9 +38,7 @@ class ReadinessService:
 
         # Check for duplicate source_event_id
         existing = await self.session.execute(
-            select(ReadinessReport).where(
-                ReadinessReport.source_event_id == data.source_event_id
-            )
+            select(ReadinessReport).where(ReadinessReport.source_event_id == data.source_event_id)
         )
         if existing.scalar_one_or_none():
             return ReadinessReportResponse(
@@ -84,9 +79,7 @@ class ReadinessService:
             message="Readiness report accepted",
         )
 
-    async def get_facility_readiness(
-        self, facility_id: UUID, actor: User
-    ) -> List[dict]:
+    async def get_facility_readiness(self, facility_id: UUID, actor: User) -> list[dict]:
         """Get latest readiness for facility (hospital view)."""
         if actor.facility_id != facility_id:
             raise ForbiddenError("Cannot view other facility readiness")
@@ -98,18 +91,24 @@ class ReadinessService:
         results = []
         for cap in capacities.scalars().all():
             report = await self.facility_repo.get_latest_readiness(facility_id, cap.resource_type)
-            results.append({
-                "resource_type": cap.resource_type,
-                "staffed_free_count": cap.staffed_free_count,
-                "operational_status": cap.operational_status.value,
-                "observed_at": cap.observed_at.isoformat(),
-                "version": cap.version,
-                "latest_report": {
-                    "source": report.source.value if report else None,
-                    "observed_at": report.observed_at.isoformat() if report and report.observed_at else None,
-                    "received_at": report.received_at.isoformat() if report else None,
-                    "count": report.count if report else None,
-                    "operational_status": report.operational_status.value if report else None,
-                } if report else None,
-            })
+            results.append(
+                {
+                    "resource_type": cap.resource_type,
+                    "staffed_free_count": cap.staffed_free_count,
+                    "operational_status": cap.operational_status.value,
+                    "observed_at": cap.observed_at.isoformat(),
+                    "version": cap.version,
+                    "latest_report": {
+                        "source": report.source.value if report else None,
+                        "observed_at": report.observed_at.isoformat()
+                        if report and report.observed_at
+                        else None,
+                        "received_at": report.received_at.isoformat() if report else None,
+                        "count": report.count if report else None,
+                        "operational_status": report.operational_status.value if report else None,
+                    }
+                    if report
+                    else None,
+                }
+            )
         return results

@@ -1,9 +1,8 @@
 """Common schema definitions."""
 
-from typing import Any, Generic, Optional, TypeVar
-from uuid import UUID
-from pydantic import BaseModel, Field, ConfigDict
-from datetime import datetime
+from typing import Generic, TypeVar
+
+from pydantic import BaseModel, ConfigDict
 
 
 class DemoModeResponse(BaseModel):
@@ -28,7 +27,7 @@ class ErrorDetail(BaseModel):
     message: str
     correlation_id: str
     retryable: bool = False
-    details: Optional[dict] = None
+    details: dict | None = None
     model_config = ConfigDict(extra="forbid")
 
 

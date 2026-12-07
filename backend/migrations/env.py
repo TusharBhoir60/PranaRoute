@@ -1,32 +1,32 @@
 """Alembic environment configuration."""
 
+import os
 import sys
-from pathlib import Path
 from logging.config import fileConfig
-
-from sqlalchemy import pool, create_engine
-from sqlalchemy.engine import Connection
+from pathlib import Path
 
 from alembic import context
+from sqlalchemy import create_engine, pool
+from sqlalchemy.engine import Connection
 
 # Add backend to path - must be first to override any installed 'app' package
 BACKEND_PATH = Path(__file__).parent.parent
 sys.path.insert(0, str(BACKEND_PATH))
 
 from app.core.config import settings  # noqa: E402
+from app.models import coordination, events, facility, incident, user  # noqa: E402,F401
 from app.models.base import Base  # noqa: E402
-from app.models import user, facility, incident, coordination, events  # noqa: E402,F401
 
 # Alembic Config object
 config = context.config
 
-# Override sqlalchemy.url from settings - use synchronous driver for migrations
-# Use port 5433 for local development (Docker mapped port)
-database_url = settings.DATABASE_URL.replace("+asyncpg", "").replace("+psycopg", "")
-if "+psycopg" in settings.DATABASE_URL:
-    database_url = database_url.replace("postgresql+psycopg://", "postgresql+psycopg2://")
-# Override port for local development
-database_url = database_url.replace(":5432/", ":5433/")
+# Database URL: an explicit ALEMBIC_DATABASE_URL wins (used by the test suite
+# against the disposable test database), otherwise the app setting is used.
+# Migrations always run on a synchronous driver.
+database_url = os.environ.get("ALEMBIC_DATABASE_URL") or settings.database_url
+database_url = database_url.replace("+asyncpg", "")
+if database_url.startswith("postgresql://"):
+    database_url = "postgresql+psycopg://" + database_url[len("postgresql://") :]
 config.set_main_option("sqlalchemy.url", database_url)
 
 # Interpret the config file for Python logging

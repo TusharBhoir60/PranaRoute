@@ -2,13 +2,15 @@
 
 from datetime import datetime, timezone
 from uuid import uuid4
+
 from sqlalchemy import DateTime, func
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class Base(DeclarativeBase):
     """Base class for all models."""
+
     pass
 
 
@@ -38,6 +40,7 @@ class UUIDMixin:
         PG_UUID(as_uuid=True),
         primary_key=True,
         default=uuid4,
+        server_default=func.gen_random_uuid(),
         nullable=False,
     )
 
@@ -51,4 +54,5 @@ class VersionMixin:
 # Combined base class for models that want all fields in one
 class BaseModel(Base, UUIDMixin, TimestampMixin, VersionMixin):
     """Combined base model with UUID, timestamps, and version."""
+
     __abstract__ = True

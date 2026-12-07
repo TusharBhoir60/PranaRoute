@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { X, MapPin, Clock, HeartPulse, Flag, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react'
-import { Incident, RankResponse, RankedFacility, ExcludedFacility } from '@/api/types'
+import { X, MapPin, Clock, HeartPulse, Flag, ChevronDown } from 'lucide-react'
+import { Incident, RankResponse, RankedFacility } from '@/api/types'
 import { api } from '@/api/client'
 
 const QUALITY_COLORS: Record<string, string> = {

@@ -1,10 +1,10 @@
 """Base repository with common utilities."""
 
-from typing import Generic, TypeVar, Optional, List
+from typing import Generic, TypeVar
 from uuid import UUID
+
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
-from sqlalchemy.orm import selectinload
 
 from app.models.base import Base
 
@@ -18,7 +18,7 @@ class BaseRepository(Generic[ModelType]):
         self.model = model
         self.session = session
 
-    async def get(self, id: UUID) -> Optional[ModelType]:
+    async def get(self, id: UUID) -> ModelType | None:
         """Get by ID."""
         result = await self.session.execute(select(self.model).where(self.model.id == id))
         return result.scalar_one_or_none()
@@ -28,6 +28,7 @@ class BaseRepository(Generic[ModelType]):
         obj = await self.get(id)
         if not obj:
             from app.core.errors import NotFoundError
+
             raise NotFoundError(f"{self.model.__name__} not found")
         return obj
 
@@ -37,7 +38,7 @@ class BaseRepository(Generic[ModelType]):
         offset: int = 0,
         limit: int = 100,
         **filters,
-    ) -> List[ModelType]:
+    ) -> list[ModelType]:
         """List with filters."""
         stmt = select(self.model)
         for key, value in filters.items():
@@ -75,14 +76,14 @@ class BaseRepository(Generic[ModelType]):
         await self.session.delete(obj)
         await self.session.flush()
 
-    async def lock_for_update(self, id: UUID) -> Optional[ModelType]:
+    async def lock_for_update(self, id: UUID) -> ModelType | None:
         """Lock row for update (SELECT FOR UPDATE)."""
         result = await self.session.execute(
             select(self.model).where(self.model.id == id).with_for_update()
         )
         return result.scalar_one_or_none()
 
-    async def lock_for_update_nowait(self, id: UUID) -> Optional[ModelType]:
+    async def lock_for_update_nowait(self, id: UUID) -> ModelType | None:
         """Lock row for update with NOWAIT."""
         result = await self.session.execute(
             select(self.model).where(self.model.id == id).with_for_update(nowait=True)

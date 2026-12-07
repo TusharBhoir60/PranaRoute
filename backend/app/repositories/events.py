@@ -1,13 +1,12 @@
 """Events repository for outbox and event sequencing."""
 
-from typing import Optional, List
+from datetime import datetime, timezone
 from uuid import UUID
+
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_
-from sqlalchemy.orm import selectinload
 
 from app.models.events import IncidentEvent, Outbox
-from app.models.incident import Incident
 
 
 class EventRepository:
@@ -45,7 +44,7 @@ class EventRepository:
 
     async def get_events_after(
         self, incident_id: UUID, after_sequence: int, limit: int = 100
-    ) -> List[IncidentEvent]:
+    ) -> list[IncidentEvent]:
         """Get events after a sequence number."""
         result = await self.session.execute(
             select(IncidentEvent)
@@ -67,9 +66,7 @@ class EventRepository:
         )
         return result.scalar_one()
 
-    async def add_outbox(
-        self, incident_id: UUID, sequence: int
-    ) -> Outbox:
+    async def add_outbox(self, incident_id: UUID, sequence: int) -> Outbox:
         """Add outbox entry for event delivery."""
         outbox = Outbox(
             incident_id=incident_id,
@@ -81,7 +78,7 @@ class EventRepository:
         await self.session.flush()
         return outbox
 
-    async def get_undelivered_outbox(self, limit: int = 100) -> List[Outbox]:
+    async def get_undelivered_outbox(self, limit: int = 100) -> list[Outbox]:
         """Get undelivered outbox entries."""
         result = await self.session.execute(
             select(Outbox)
@@ -103,13 +100,10 @@ class EventRepository:
     async def increment_outbox_attempt(self, outbox: Outbox) -> Outbox:
         """Increment outbox attempt count and schedule next."""
         from datetime import timedelta
+
         outbox.attempts += 1
         # Exponential backoff: 1s, 2s, 4s, 8s, 16s, 30s, 30s...
         delay = min(30, 2 ** (outbox.attempts - 1))
         outbox.next_attempt_at = datetime.now(timezone.utc) + timedelta(seconds=delay)
         await self.session.flush()
         return outbox
-
-
-# Import datetime at top level
-from datetime import datetime, timezone

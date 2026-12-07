@@ -1,13 +1,13 @@
 """Authentication and authorization utilities."""
 
 from datetime import datetime, timedelta, timezone
-from typing import Optional, Dict, Any
+from typing import Any
 from uuid import UUID
 
-from jose import jwt, JWTError
+from fastapi import HTTPException, Request, status
+from fastapi.security import HTTPBearer
+from jose import JWTError, jwt
 from passlib.context import CryptContext
-from fastapi import Request, HTTPException, status, Depends
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from app.core.config import settings
 
@@ -32,7 +32,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return pwd_context.verify(plain_password, hashed_password)
 
 
-def create_access_token(data: Dict[str, Any], expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(data: dict[str, Any], expires_delta: timedelta | None = None) -> str:
     """Create a JWT access token."""
     to_encode = data.copy()
     if expires_delta:
@@ -43,7 +43,7 @@ def create_access_token(data: Dict[str, Any], expires_delta: Optional[timedelta]
     return jwt.encode(to_encode, settings.secret_key, algorithm=ALGORITHM)
 
 
-def decode_token(token: str) -> Optional[Dict[str, Any]]:
+def decode_token(token: str) -> dict[str, Any] | None:
     """Decode and validate a JWT token."""
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM])
@@ -78,7 +78,7 @@ def get_current_user_id(request: Request) -> UUID:
     )
 
 
-def get_current_user_id_optional(request: Request) -> Optional[UUID]:
+def get_current_user_id_optional(request: Request) -> UUID | None:
     """Extract user ID if authenticated, otherwise return None."""
     try:
         return get_current_user_id(request)
@@ -104,6 +104,7 @@ class Role:
 
 class Permission:
     """Permission constants for object-level authorization."""
+
     INCIDENT_CREATE = "incident:create"
     INCIDENT_READ = "incident:read"
     INCIDENT_UPDATE = "incident:update"
@@ -133,7 +134,7 @@ class Permission:
 
 
 # Role-Permission mapping (simplified for demo)
-ROLE_PERMISSIONS: Dict[str, list[str]] = {
+ROLE_PERMISSIONS: dict[str, list[str]] = {
     Role.CREW: [
         Permission.INCIDENT_CREATE,
         Permission.INCIDENT_READ,

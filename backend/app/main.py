@@ -1,19 +1,19 @@
 """FastAPI application factory."""
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.v1 import auth, events, holds, hospitals, incidents, ranking, requests, simulation
 from app.core.config import settings
-from app.core.database import init_db, close_db, engine
+from app.core.database import close_db, init_db
 from app.core.errors import (
     PranaRouteException,
-    pranaroute_exception_handler,
-    http_exception_handler,
     generic_exception_handler,
+    http_exception_handler,
+    pranaroute_exception_handler,
 )
-from app.api.v1 import auth, incidents, ranking, requests, holds, hospitals, events, simulation
 
 
 @asynccontextmanager
@@ -57,6 +57,7 @@ def create_app() -> FastAPI:
         correlation_id = request.headers.get("X-Correlation-ID", "")
         if not correlation_id:
             import uuid
+
             correlation_id = str(uuid.uuid4())
         request.state.correlation_id = correlation_id
         response = await call_next(request)
