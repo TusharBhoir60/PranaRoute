@@ -27,3 +27,52 @@ jobs:
         uses: actions/checkout@v4
       - name: Probe
         run: echo "probe ok"
+
+  lint-and-typecheck:
+    name: Lint & Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install backend dependencies
+        run: |
+          cd backend
+          pip install -r requirements.txt
+
+      - name: Run Ruff lint (backend)
+        run: |
+          cd backend
+          ruff check app/ migrations/ scripts/ tests/
+
+      - name: Run Ruff format check (backend)
+        run: |
+          cd backend
+          ruff format --check app/ migrations/ scripts/ tests/
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install frontend dependencies
+        run: |
+          cd apps/web
+          npm ci
+
+      - name: Run ESLint (frontend)
+        run: |
+          cd apps/web
+          npm run lint
+
+      - name: Run TypeScript check (frontend)
+        run: |
+          cd apps/web
+          npx tsc --noEmit
