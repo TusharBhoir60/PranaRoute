@@ -10,15 +10,14 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
-from app.models.base import Base
 
 
 def create_engine() -> AsyncEngine:
     """Create async database engine."""
     return create_async_engine(
-        settings.database_url,
-        echo=settings.app_debug,
-        poolclass=NullPool if settings.app_env == "test" else None,
+        settings.DATABASE_URL,
+        echo=settings.APP_ENV == "test",
+        poolclass=NullPool if settings.APP_ENV == "test" else None,
         pool_pre_ping=True,
         pool_recycle=3600,
     )

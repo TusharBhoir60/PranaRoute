@@ -51,10 +51,13 @@ class Outbox(Base, UUIDMixin, TimestampMixin):
     attempts: Mapped[int] = mapped_column(default=0, nullable=False)
     delivered_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
     next_attempt_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    event_id: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey("incident_events.id", ondelete="SET NULL"), nullable=True
+    )
 
     # Relationships
     incident: Mapped["Incident"] = relationship("Incident")
-    event: Mapped["IncidentEvent"] = relationship("IncidentEvent", back_populates="outbox_entries")
+    event: Mapped[Optional["IncidentEvent"]] = relationship("IncidentEvent", back_populates="outbox_entries")
 
     __table_args__ = (
         UniqueConstraint("incident_id", "sequence", name="uq_outbox_incident_sequence"),

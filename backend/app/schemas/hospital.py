@@ -26,9 +26,23 @@ class HospitalResponse(BaseModel):
     lon: Decimal
     stabilization_status: StabilizationStatus
     simulated: bool
+    registry_id: Optional[str] = None
     capabilities: List["CapabilitySummary"]
     resource_capacities: List["ResourceCapacitySummary"]
     latest_readiness: List["ReadinessSummary"]
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+
+class FacilitySummary(BaseModel):
+    """Simplified facility summary for list views."""
+
+    id: UUID
+    fixture_key: str
+    display_name: str
+    lat: Decimal
+    lon: Decimal
+    stabilization_status: StabilizationStatus
+    simulated: bool
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 
 

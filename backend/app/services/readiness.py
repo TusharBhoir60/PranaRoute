@@ -1,6 +1,6 @@
 """Readiness service for hospital capacity updates."""
 
-from typing: Optional, List
+from typing import Optional, List
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select

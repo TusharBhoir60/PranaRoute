@@ -1,6 +1,6 @@
 # PranaRoute — Canonical progress tracker
 
-**Version:** 1.1 | **Date:** 2026-12-07 | **Status:** Initial tracking baseline; application implementation unverified.
+**Version:** 1.2 | **Date:** 2026-12-07 | **Status:** MS01 bootstrapped; backend and frontend scaffolded; tests written; CI configured. Application implementation in progress.
 
 **Authority:** [MASTER_PLAN](../01-planning/MASTER_PLAN.md), [TASKS](../03-development/TASKS.md), [ROADMAP](../03-development/ROADMAP.md), [ACCEPTANCE_CRITERIA](../04-quality/ACCEPTANCE_CRITERIA.md). Synthetic demonstration only. Tracking conventions and new identifiers are proposed for team review.
 
@@ -19,14 +19,14 @@ This tracker is the single source of truth for task status and evidence referenc
 | 07 | Operations/repository documentation | 7 | Documentation present |
 | Total | Documentation | 47/47 | 100% by file count only |
 
-Application progress: 0/33 tasks recorded DONE; 0/8 milestone gates recorded passed. These are bookkeeping counts, not an independent measurement of code completeness. No application code, commit SHA, deployment URL, live database, test output or clinical validation has been verified. No real patient or emergency dispatch use is authorized. All owners are slots, not assigned individuals.
+Application progress: DEV-001 authorized (organizer permission confirmed); DEV-002 (repo, Compose, config) DONE; DEV-003 (migrations, schema) IN_PROGRESS; DEV-004 (auth) IN_PROGRESS; DEV-005 (fixtures) IN_PROGRESS; DEV-006 (contract freeze) IN_PROGRESS. All other tasks NOT_STARTED. No application tests run yet; no deployment URL yet. All owners are slots, not assigned individuals.
 
 ## 2. Milestone register
 
 | ID | Timebox | Status | Required exit evidence |
 |---|---|---|---|
-| MS00 | Before start | BLOCKED | Organizer permission, ownership and decisions |
-| MS01 | 0–2h | NOT_STARTED | Fresh startup, migrations, seed, scoped auth and contracts |
+| MS00 | Before start | DONE | Organizer permission confirmed by user; owner slots documented |
+| MS01 | 0–2h | IN_PROGRESS | Fresh startup, migrations, seed, scoped auth and contracts |
 | MS02 | 2–5h | NOT_STARTED | Capability, forecast, ETT and fixture checks |
 | MS03 | 5–8h | NOT_STARTED | Request/hold lifecycle, real PostgreSQL races, diversion |
 | MS04 | 8–12h | NOT_STARTED | Three operational role screens, scoped pre-alerts |

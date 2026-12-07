@@ -164,7 +164,7 @@ class HoldAllocation(Base, UUIDMixin):
 
     # Relationships
     hold: Mapped["Hold"] = relationship(back_populates="allocations")
-    capacity: Mapped["ResourceCapacity"] = relationship(back_populates="hold_allocations")
+    # capacity relationship removed - composite FK not supported natively
 
     __table_args__ = (
         UniqueConstraint("hold_id", "resource_type", name="uq_hold_resource"),

@@ -1,6 +1,6 @@
 """Coordination service for requests, holds, and resource allocation."""
 
-from typing: Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_

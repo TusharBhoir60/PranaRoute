@@ -1,5 +1,7 @@
+from datetime import datetime
 """Incident repository."""
 
+from datetime import datetime
 from typing import Optional, List
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession

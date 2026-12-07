@@ -1,8 +1,8 @@
 """Incident routes."""
 
-from typing: List
+from typing import List
 from uuid import UUID
-from fastapi import APIRouter, Depends, Request, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Request, Header, HTTPException, status, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -267,4 +267,4 @@ async def cancel_incident(
 
 # Import at top level
 from sqlalchemy import select
-from app.models.crew import CrewMember
+from app.models.user import CrewMember

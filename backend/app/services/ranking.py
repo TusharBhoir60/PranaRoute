@@ -1,6 +1,6 @@
 """Ranking service for hospital selection and ETT calculation."""
 
-from typing: List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 from app.models.incident import Incident, RankSnapshot, ClinicalPayload
 from app.models.facility import Facility, Capability, ResourceCapacity, OperationalStatus
 from app.models.coordination import Request, RequestState
+from app.models.user import User
 from app.repositories.facility import FacilityRepository
 from app.repositories.incident import IncidentRepository
 from app.repositories.readiness import ReadinessRepository, calculate_ett

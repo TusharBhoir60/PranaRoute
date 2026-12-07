@@ -1,5 +1,6 @@
 """Hospital routes."""
 
+from typing import List
 from uuid import UUID
 from fastapi import APIRouter, Depends, Request, Header, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -7,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.services.readiness import ReadinessService
 from app.services.auth import AuthService
-from app.schemas.hospital import HospitalResponse, ReadinessReportRequest, ReadinessReportResponse, HospitalRequestListItem
+from app.schemas.hospital import HospitalResponse, ReadinessReportRequest, ReadinessReportResponse, HospitalRequestListItem, FacilitySummary, CapabilitySummary, ResourceCapacitySummary, ReadinessSummary
 from app.models.user import User
 from app.core.auth import get_current_user_id
 from app.core.errors import ForbiddenError
@@ -40,7 +41,7 @@ def check_permission(user: User, permission: str) -> None:
         raise ForbiddenError(f"Permission denied: {permission}")
 
 
-@router.get("", response_model=List[HospitalResponse])
+@router.get("", response_model=List[FacilitySummary])
 async def list_hospitals(
     request: Request,
     db: AsyncSession = Depends(get_db),
@@ -52,16 +53,12 @@ async def list_hospitals(
     # Get all facilities with capabilities and capacities
     result = await db.execute(
         select(Facility)
-        .options(
-            selectinload(Facility.capabilities),
-            selectinload(Facility.resource_capacities),
-        )
         .where(Facility.simulated == True)
         .order_by(Facility.display_name)
     )
     facilities = result.scalars().all()
     
-    return [HospitalResponse.model_validate(f) for f in facilities]
+    return [FacilitySummary.model_validate(f) for f in facilities]
 
 
 @router.get("/{facility_id}", response_model=HospitalResponse)
@@ -79,6 +76,7 @@ async def get_hospital(
         .options(
             selectinload(Facility.capabilities),
             selectinload(Facility.resource_capacities),
+            selectinload(Facility.readiness_reports),
         )
         .where(Facility.id == facility_id)
     )
@@ -86,7 +84,58 @@ async def get_hospital(
     if not facility:
         raise HTTPException(status_code=404, detail="Hospital not found")
     
-    return HospitalResponse.model_validate(facility)
+    # Transform to HospitalResponse
+    capabilities = [
+        CapabilitySummary(
+            service_code=c.service_code,
+            exists_status=c.exists_status,
+            staffed_status=c.staffed_status,
+            equipment_status=c.equipment_status,
+            operational_status=c.operational_status,
+            observed_at=c.observed_at,
+            source=c.source.value,
+            version=c.version,
+        )
+        for c in facility.capabilities
+    ]
+    
+    resource_capacities = [
+        ResourceCapacitySummary(
+            resource_type=rc.resource_type,
+            staffed_free_count=rc.staffed_free_count,
+            operational_status=rc.operational_status,
+            observed_at=rc.observed_at,
+            version=rc.version,
+        )
+        for rc in facility.resource_capacities
+    ]
+    
+    latest_readiness = [
+        ReadinessSummary(
+            resource_type=rr.resource_type,
+            source=rr.source.value,
+            observed_at=rr.observed_at,
+            received_at=rr.received_at,
+            count=rr.count,
+            operational_status=rr.operational_status,
+            data_quality="HIGH",  # Simplified
+        )
+        for rr in facility.readiness_reports[:5]  # Latest 5
+    ]
+    
+    return HospitalResponse(
+        id=facility.id,
+        fixture_key=facility.fixture_key,
+        display_name=facility.display_name,
+        lat=facility.lat,
+        lon=facility.lon,
+        stabilization_status=facility.stabilization_status,
+        simulated=facility.simulated,
+        registry_id=facility.registry_id,
+        capabilities=capabilities,
+        resource_capacities=resource_capacities,
+        latest_readiness=latest_readiness,
+    )
 
 
 @router.post("/{facility_id}/readiness", response_model=ReadinessReportResponse)

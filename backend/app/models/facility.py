@@ -160,7 +160,7 @@ class ResourceCapacity(Base, UUIDMixin, TimestampMixin):
 
     # Relationships
     facility: Mapped["Facility"] = relationship(back_populates="resource_capacities")
-    hold_allocations: Mapped[list["HoldAllocation"]] = relationship(back_populates="capacity")
+    # hold_allocations relationship removed - composite FK not supported natively
 
     __table_args__ = (
         UniqueConstraint("facility_id", "resource_type", name="uq_facility_resource"),

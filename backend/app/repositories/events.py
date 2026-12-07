@@ -1,6 +1,6 @@
 """Events repository for outbox and event sequencing."""
 
-from typing: Optional, List
+from typing import Optional, List
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_
