@@ -2,10 +2,11 @@
 
 import hashlib
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import get_server_time_utc
@@ -39,9 +40,14 @@ class CoordinationService:
         self.event_repo = EventRepository(session)
         self.facility_repo = FacilityRepository(session)
 
-    def _hash_request(self, data: dict) -> str:
-        """Create hash of request for idempotency."""
-        return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    def _hash_request(self, data: BaseModel | dict[str, Any]) -> str:
+        """Create a stable hash of the request payload for idempotency.
+
+        `model_dump(mode="json")` is required: the plain mode returns UUID and
+        datetime objects, which `json.dumps` cannot serialise.
+        """
+        payload = data.model_dump(mode="json") if isinstance(data, BaseModel) else data
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
     async def create_request(
         self,
@@ -52,7 +58,7 @@ class CoordinationService:
     ) -> Request:
         """Create a hospital request for an incident."""
         # Check idempotency
-        request_hash = self._hash_request(data.model_dump())
+        request_hash = self._hash_request(data)
         existing = await self.coord_repo.check_idempotency(
             actor_id=actor.id,
             operation="create_request",
@@ -153,7 +159,7 @@ class CoordinationService:
         idempotency_key: str,
     ) -> dict[str, Any]:
         """Accept request (hospital) - atomic allocation."""
-        request_hash = self._hash_request(data.model_dump())
+        request_hash = self._hash_request(data)
         existing = await self.coord_repo.check_idempotency(
             actor_id=actor.id,
             operation="accept_request",
@@ -164,7 +170,17 @@ class CoordinationService:
         if existing:
             return existing
 
-        # Lock request
+        # Lock order (documented protocol): incident -> request -> capacity.
+        # The request is read first to learn the incident, then both rows are
+        # locked in that order.
+        request = await self.coord_repo.get_request(request_id)
+        if not request:
+            raise NotFoundError("Request not found")
+
+        incident = await self.incident_repo.lock_incident(request.incident_id)
+        if not incident:
+            raise NotFoundError("Incident not found")
+
         request = await self.coord_repo.lock_request(request_id)
         if not request:
             raise NotFoundError("Request not found")
@@ -188,16 +204,12 @@ class CoordinationService:
             await self.session.commit()
             raise RequestExpiredError()
 
-        # Lock incident
-        incident = await self.incident_repo.lock_incident(request.incident_id)
-        if not incident:
-            raise NotFoundError("Incident not found")
-
         # Check incident state allows acceptance
         if incident.state not in (IncidentState.EN_ROUTE, IncidentState.ARRIVED):
             raise InvalidTransitionError("Incident not in valid state for acceptance")
 
-        # Check no active hold for this incident
+        # Check no active hold for this incident. Every hold is created while
+        # the incident row is locked, so this read is already serialized.
         active_hold = await self.coord_repo.get_active_hold_for_incident(incident.id)
         if active_hold:
             raise InvalidTransitionError("Incident already has an active hold")
@@ -306,7 +318,7 @@ class CoordinationService:
         idempotency_key: str,
     ) -> Request:
         """Reject request (hospital)."""
-        request_hash = self._hash_request(data.model_dump())
+        request_hash = self._hash_request(data)
         existing = await self.coord_repo.check_idempotency(
             actor_id=actor.id,
             operation="reject_request",
@@ -317,6 +329,15 @@ class CoordinationService:
         if existing:
             request = await self.coord_repo.get_request(UUID(existing["request_id"]))
             return request
+
+        # Lock order (documented protocol): incident -> request -> capacity.
+        request = await self.coord_repo.get_request(request_id)
+        if not request:
+            raise NotFoundError("Request not found")
+
+        incident = await self.incident_repo.lock_incident(request.incident_id)
+        if not incident:
+            raise NotFoundError("Incident not found")
 
         request = await self.coord_repo.lock_request(request_id)
         if not request:
@@ -341,20 +362,18 @@ class CoordinationService:
             request, RequestState.REJECTED, reason_code=data.reason, response_actor=str(actor.id)
         )
 
-        incident = await self.incident_repo.lock_incident(request.incident_id)
-        if incident:
-            incident.state_version += 1
-            incident.version += 1
-            await self.incident_repo.add_event(
-                incident_id=incident.id,
-                event_type="request.closed",
-                state_version=incident.state_version,
-                payload={
-                    "request_id": str(request.id),
-                    "state": "REJECTED",
-                    "reason": data.reason,
-                },
-            )
+        incident.state_version += 1
+        incident.version += 1
+        await self.incident_repo.add_event(
+            incident_id=incident.id,
+            event_type="request.closed",
+            state_version=incident.state_version,
+            payload={
+                "request_id": str(request.id),
+                "state": "REJECTED",
+                "reason": data.reason,
+            },
+        )
 
         await self.coord_repo.store_idempotency(
             actor_id=actor.id,
@@ -378,6 +397,28 @@ class CoordinationService:
         idempotency_key: str,
     ) -> Hold:
         """Renew hold expiry (hospital)."""
+        request_hash = self._hash_request(data)
+        existing = await self.coord_repo.check_idempotency(
+            actor_id=actor.id,
+            operation="renew_hold",
+            target_key=str(hold_id),
+            key=idempotency_key,
+            request_hash=request_hash,
+        )
+        if existing:
+            hold = await self.coord_repo.get_hold(hold_id)
+            if hold:
+                return hold
+
+        # Lock order (documented protocol): incident -> hold.
+        hold = await self.coord_repo.get_hold(hold_id)
+        if not hold:
+            raise NotFoundError("Hold not found")
+
+        incident = await self.incident_repo.lock_incident(hold.incident_id)
+        if not incident:
+            raise NotFoundError("Incident not found")
+
         hold = await self.coord_repo.lock_hold(hold_id)
         if not hold:
             raise NotFoundError("Hold not found")
@@ -400,26 +441,24 @@ class CoordinationService:
 
         await self.coord_repo.renew_hold(hold, new_expires_at)
 
-        incident = await self.incident_repo.lock_incident(hold.incident_id)
-        if incident:
-            incident.state_version += 1
-            incident.version += 1
-            await self.incident_repo.add_event(
-                incident_id=incident.id,
-                event_type="hold.updated",
-                state_version=incident.state_version,
-                payload={
-                    "hold_id": str(hold.id),
-                    "new_expires_at": new_expires_at.isoformat(),
-                },
-            )
+        incident.state_version += 1
+        incident.version += 1
+        await self.incident_repo.add_event(
+            incident_id=incident.id,
+            event_type="hold.updated",
+            state_version=incident.state_version,
+            payload={
+                "hold_id": str(hold.id),
+                "new_expires_at": new_expires_at.isoformat(),
+            },
+        )
 
         await self.coord_repo.store_idempotency(
             actor_id=actor.id,
             operation="renew_hold",
             target_key=str(hold_id),
             key=idempotency_key,
-            request_hash=self._hash_request(data.model_dump()),
+            request_hash=request_hash,
             result_code="RENEWED",
             response={"hold_id": str(hold.id), "expires_at": new_expires_at.isoformat()},
             expires_at=server_time + timedelta(hours=24),
@@ -436,6 +475,28 @@ class CoordinationService:
         idempotency_key: str,
     ) -> Hold:
         """Release hold (crew or hospital)."""
+        request_hash = self._hash_request(data)
+        existing = await self.coord_repo.check_idempotency(
+            actor_id=actor.id,
+            operation="release_hold",
+            target_key=str(hold_id),
+            key=idempotency_key,
+            request_hash=request_hash,
+        )
+        if existing:
+            hold = await self.coord_repo.get_hold(hold_id)
+            if hold:
+                return hold
+
+        # Lock order (documented protocol): incident -> hold.
+        hold = await self.coord_repo.get_hold(hold_id)
+        if not hold:
+            raise NotFoundError("Hold not found")
+
+        incident = await self.incident_repo.lock_incident(hold.incident_id)
+        if not incident:
+            raise NotFoundError("Incident not found")
+
         hold = await self.coord_repo.lock_hold(hold_id)
         if not hold:
             raise NotFoundError("Hold not found")
@@ -446,31 +507,31 @@ class CoordinationService:
         if hold.state != HoldState.ACTIVE:
             raise InvalidTransitionError("Hold not active")
 
+        server_time = await get_server_time_utc(self.session)
+
         await self.coord_repo.release_hold_capacity(hold)
 
-        incident = await self.incident_repo.lock_incident(hold.incident_id)
-        if incident:
-            incident.state_version += 1
-            incident.version += 1
-            await self.incident_repo.add_event(
-                incident_id=incident.id,
-                event_type="hold.released",
-                state_version=incident.state_version,
-                payload={
-                    "hold_id": str(hold.id),
-                    "reason": data.reason,
-                },
-            )
+        incident.state_version += 1
+        incident.version += 1
+        await self.incident_repo.add_event(
+            incident_id=incident.id,
+            event_type="hold.released",
+            state_version=incident.state_version,
+            payload={
+                "hold_id": str(hold.id),
+                "reason": data.reason,
+            },
+        )
 
         await self.coord_repo.store_idempotency(
             actor_id=actor.id,
             operation="release_hold",
             target_key=str(hold_id),
             key=idempotency_key,
-            request_hash=self._hash_request(data.model_dump()),
+            request_hash=request_hash,
             result_code="RELEASED",
             response={"hold_id": str(hold.id)},
-            expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+            expires_at=server_time + timedelta(hours=24),
         )
 
         await self.session.commit()

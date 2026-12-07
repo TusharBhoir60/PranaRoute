@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.guards import require_object_permission
 from app.core.auth import get_current_user_id
 from app.core.database import get_db
 from app.core.errors import ForbiddenError
@@ -55,7 +56,7 @@ async def create_request(
 ):
     """Create a hospital request for an incident."""
     check_permission(current_user, "incident:request")
-    # Object permission check
+    await require_object_permission(db, current_user, "incident:request", "incident", incident_id)
 
     service = CoordinationService(db)
     req = await service.create_request(incident_id, data, current_user, idempotency_key)
@@ -73,7 +74,7 @@ async def accept_request(
 ):
     """Accept request (hospital)."""
     check_permission(current_user, "request:accept")
-    # Object permission check
+    await require_object_permission(db, current_user, "request:accept", "request", request_id)
 
     service = CoordinationService(db)
     response = await service.accept_request(request_id, data, current_user, idempotency_key)
@@ -91,7 +92,7 @@ async def reject_request(
 ):
     """Reject request (hospital)."""
     check_permission(current_user, "request:reject")
-    # Object permission check
+    await require_object_permission(db, current_user, "request:reject", "request", request_id)
 
     service = CoordinationService(db)
     req = await service.reject_request(request_id, data, current_user, idempotency_key)

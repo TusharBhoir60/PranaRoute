@@ -1,25 +1,27 @@
 # PranaRoute — Current handoff and session transfer protocol
 
-**Version:** 1.1 | **Date:** 2026-12-07 | **Status:** Initial documentation handoff; no implementation evidence.
+**Version:** 1.2 | **Date:** 2026-12-08 | **Status:** Application handoff with real command evidence; frontend integration and deployment still open.
 
-## 1. Current state (documentation only)
+## 1. Current state
 
-All seven batches (47 Markdown files) have been integrated into a proposed development baseline. See [PROJECT_CONTEXT](PROJECT_CONTEXT.md) for source map. Application repository, commit, working tree, running services, actual environment and test results have not been established in this documentation session. DEV-001 is BLOCKED on I-001/I-002 evidence; DEV-002–033 remain NOT_STARTED per [PROGRESS](../06-tracking/PROGRESS.md). Do not treat document creation as application implementation. This handoff is a starting record, not an assertion about a separately maintained repository.
+The repository is live and the backend runs against real PostgreSQL 16. `main` is at `9d77e1b` (PR #1 merged, CI green, 28 backend tests). The backend lifecycle and the API object authorization were repaired on `fix/backend-correctness` (commits `ecad5b5`, `b4a9d76`) with 11 new tests, 39 in total. The frontend still runs on fixtures and there is no public URL. See [PROGRESS](../06-tracking/PROGRESS.md) for the canonical task and test register and [ISSUES](../06-tracking/ISSUES.md) for the open defect list.
 
-| Field | Initial value |
+| Field | Current value |
 |---|---|
-| Active milestone | MS00 / before authorized build |
-| Next candidate | DEV-001 — collect organizer permission, named owners, and unresolved decisions; see [NEXT_STEPS](../06-tracking/NEXT_STEPS.md) |
-| Mode | PLAN / read-only until event authorization and team scope confirmed |
-| Branch / commit | Unknown; inspect actual repository |
-| Owner | Unassigned A/B/C/D slots |
-| Runtime/test evidence | NOT_RUN; no application test results |
-| P0 gate | Not evaluated |
-| P1/P2 | Not authorized for implementation now |
+| Active milestone | MS03 / MS04 — backend lifecycle IN_REVIEW, frontend integration IN_PROGRESS |
+| Next candidate | Open PR #2 for `fix/backend-correctness`, then the frontend branch that separates the fixture preview from backend-connected mode (D-013) |
+| Mode | BUILD |
+| Branch / commit | fix/backend-correctness / main / b4a9d76 |
+| Owner | Single developer so far; owner slots A–D still unassigned (I-002) |
+| Runtime/test evidence | `pytest tests/ -q` → 39 passed against PostgreSQL 16; CI run 47892233884 green |
+| P0 gate | Not evaluated; T11, T13 and T14 are not runnable yet |
+| P1/P2 | Not started |
 
 ## 2. Carry-forward decisions and blockers
 
 Preserve PostgreSQL transactional bundles, clinician authority, synthetic-only data, role/object checks, explicit staleness, fixture routing first and event snapshot recovery. v4 supersedes original Redis bed allocator. Do not regress to universal ICU requirement or automatic triage. Proposed detailed contracts remain reviewable: dependency pins, auth/session/CSRF mechanism, maximum hold lifetime, alternate offer TTL, capacity reconciliation, unconfirmed handover, event replay/retention and mapping licenses. Organizer permissions, team ownership and hardware/toolchain unknown. No external credentials required P0. Clinical, legal and real integration validation out of scope and unresolved. See [MASTER_PLAN](../01-planning/MASTER_PLAN.md) §15 and [CONSTRAINTS](../01-planning/CONSTRAINTS.md).
+
+New in this session: the capacity contract is now implemented as documented (the confirmed free count is decremented only at handover), the lock order is frozen as incident → request/hold → capacity rows, and password hashing uses `bcrypt` directly because `passlib` is incompatible with `bcrypt >= 4.1`.
 
 ## 3. Resume procedure for next agent
 
@@ -59,6 +61,8 @@ DEV-017 / MS03 / M07 / FR-06 / T04–07. Status BLOCKED until DEV-016 reviewed a
 Revision 1.0: first handoff at documentation stage; future sessions replace current-state section only with evidence and retain prior history in tracking.
 
 Revision 1.1: integrated all seven documentation batches and refreshed the resume pointer; no application evidence.
+
+Revision 1.2: replaced the current-state section with the verified application state, the CI and test evidence, and the open defect list (D-001 to D-017).
 
 
 ## Current autonomous handoff

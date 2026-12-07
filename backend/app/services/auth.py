@@ -87,6 +87,8 @@ class AuthService:
             return await self._check_facility_permission(user, target_id)
         elif target_type == "request":
             return await self._check_request_permission(user, target_id)
+        elif target_type == "hold":
+            return await self._check_hold_permission(user, target_id)
 
         return False
 
@@ -160,6 +162,29 @@ class AuthService:
         # Crew/dispatch can access requests for their incidents
         if user.role in (UserRole.CREW, UserRole.DISPATCH):
             return await self._check_incident_permission(user, request.incident_id)
+
+        # Admin can access all
+        if user.role == UserRole.ADMIN:
+            return True
+
+        return False
+
+    async def _check_hold_permission(self, user: User, hold_id: UUID) -> bool:
+        """Check hold permission."""
+        from app.models.coordination import Hold
+
+        result = await self.session.execute(select(Hold).where(Hold.id == hold_id))
+        hold = result.scalar_one_or_none()
+        if not hold:
+            return False
+
+        # Hospital can only touch holds at their facility
+        if user.role == UserRole.HOSPITAL:
+            return user.facility_id == hold.facility_id
+
+        # Crew/dispatch can touch holds of their incidents
+        if user.role in (UserRole.CREW, UserRole.DISPATCH):
+            return await self._check_incident_permission(user, hold.incident_id)
 
         # Admin can access all
         if user.role == UserRole.ADMIN:

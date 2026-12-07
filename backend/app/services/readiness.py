@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.clock import get_server_time_utc
 from app.core.errors import ForbiddenError
 from app.models.facility import (
     ReadinessReport,
@@ -12,8 +13,10 @@ from app.models.facility import (
     ResourceCapacity,
 )
 from app.models.user import User
+from app.repositories.coordination import CoordinationRepository
 from app.repositories.events import EventRepository
 from app.repositories.facility import FacilityRepository
+from app.repositories.incident import IncidentRepository
 from app.schemas.hospital import ReadinessReportRequest, ReadinessReportResponse
 
 
@@ -24,6 +27,8 @@ class ReadinessService:
         self.session = session
         self.facility_repo = FacilityRepository(session)
         self.event_repo = EventRepository(session)
+        self.coord_repo = CoordinationRepository(session)
+        self.incident_repo = IncidentRepository(session)
 
     async def submit_readiness(
         self,
@@ -71,13 +76,54 @@ class ReadinessService:
                 report_id=report.id,
             )
 
+        # The confirmed count is committed before the reconciliation: a
+        # capacity writer must never hold the capacity lock while it locks an
+        # incident (documented lock protocol).
         await self.session.commit()
+
+        if data.count is not None:
+            await self._reconcile_capacity_drop(facility_id, data.resource_type)
 
         return ReadinessReportResponse(
             id=report.id,
             disposition="ACCEPTED",
             message="Readiness report accepted",
         )
+
+    async def _reconcile_capacity_drop(self, facility_id: UUID, resource_type: str) -> None:
+        """Flag the holds that a capacity drop leaves uncovered.
+
+        The risk is derived from the current state after the count is
+        committed, and every affected incident is then reconciled on its own:
+        incident lock first, then its hold.
+        """
+        server_time = await get_server_time_utc(self.session)
+        incident_ids = await self.coord_repo.get_deficient_incident_ids(
+            facility_id, resource_type, server_time
+        )
+
+        for incident_id in incident_ids:
+            incident = await self.incident_repo.lock_incident(incident_id)
+            if incident is None:
+                continue
+
+            flagged = await self.coord_repo.flag_incident_holds_at_risk(
+                incident_id, resource_type, server_time
+            )
+            for hold in flagged:
+                await self.incident_repo.add_event(
+                    incident_id=incident_id,
+                    event_type="hold.at_risk",
+                    state_version=incident.state_version,
+                    payload={
+                        "hold_id": str(hold.id),
+                        "facility_id": str(facility_id),
+                        "resource_type": resource_type,
+                        "reason": "CAPACITY_DROP",
+                    },
+                )
+
+            await self.session.commit()
 
     async def get_facility_readiness(self, facility_id: UUID, actor: User) -> list[dict]:
         """Get latest readiness for facility (hospital view)."""

@@ -29,7 +29,7 @@ class IncidentRepository(BaseRepository[Incident]):
             select(Incident)
             .options(
                 selectinload(Incident.crew),
-                selectinload(Incident.destination),
+                selectinload(Incident.destination_facility),
                 selectinload(Incident.clinical_payload),
                 selectinload(Incident.rank_snapshots),
                 selectinload(Incident.requests),
@@ -137,18 +137,27 @@ class IncidentRepository(BaseRepository[Incident]):
         state_version: int,
         payload: dict,
     ) -> IncidentEvent:
-        """Add event to incident sequence."""
-        # Get next sequence
+        """Add an event to the incident sequence.
+
+        The incident row is locked while the sequence number is taken, so two
+        writers never produce a gap or a duplicate sequence number.
+        """
+        incident = await self.lock_incident(incident_id)
+
         result = await self.session.execute(
-            select(func.coalesce(func.max(IncidentEvent.sequence), 0) + 1).where(
+            select(func.coalesce(func.max(IncidentEvent.sequence), 0)).where(
                 IncidentEvent.incident_id == incident_id
             )
         )
-        next_sequence = result.scalar_one()
+        highest = result.scalar_one()
+        sequence = max(incident.last_event_sequence if incident else 0, highest) + 1
+
+        if incident is not None:
+            incident.last_event_sequence = sequence
 
         event = IncidentEvent(
             incident_id=incident_id,
-            sequence=next_sequence,
+            sequence=sequence,
             event_type=event_type,
             state_version=state_version,
             payload=payload,

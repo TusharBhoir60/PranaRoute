@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.guards import require_object_permission
 from app.core.auth import get_current_user_id
 from app.core.database import get_db
 from app.core.errors import ForbiddenError
@@ -49,7 +50,7 @@ async def get_events(
 ):
     """Get events for incident after sequence."""
     check_permission(current_user, "incident:events")
-    # Object permission check would go here
+    await require_object_permission(db, current_user, "incident:events", "incident", incident_id)
 
     result = await db.execute(
         select(IncidentEvent)

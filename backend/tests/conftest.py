@@ -329,10 +329,16 @@ async def incident_en_route(db_session: AsyncSession, crew: Crew) -> Incident:
 
 @pytest.fixture
 async def client(test_engine: AsyncEngine) -> AsyncGenerator[AsyncClient, None]:
-    """Create an HTTP test client."""
+    """Create an HTTP test client bound to the test database."""
+    from app.core.database import get_db
     from app.main import create_app
 
+    async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
+        async with AsyncSession(test_engine, expire_on_commit=False) as session:
+            yield session
+
     app = create_app()
+    app.dependency_overrides[get_db] = override_get_db
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac

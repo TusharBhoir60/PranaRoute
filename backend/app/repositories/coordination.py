@@ -326,17 +326,17 @@ class CoordinationRepository:
         await self.session.flush()
         return True
 
-    async def flag_holds_at_risk(
+    async def get_deficient_incident_ids(
         self,
         facility_id: UUID,
         resource_type: str,
         server_time: datetime,
-    ) -> list[Hold]:
-        """Flag active holds whose obligations exceed the confirmed free count.
+    ) -> list[UUID]:
+        """Incidents whose active holds claim a resource with too little capacity.
 
-        A capacity decrease is not itself proof of zero capacity and never
-        silently cancels a hold; affected commitments are flagged at risk so
-        the crew/dispatch can act.
+        This is an aggregate read without row locks: the confirmed count is
+        already committed, the risk is derived from the current state, and the
+        affected incidents are reconciled one by one afterwards.
         """
         capacity = await self.session.execute(
             select(ResourceCapacity).where(
@@ -350,8 +350,22 @@ class CoordinationRepository:
 
         free = capacity_row.staffed_free_count
 
-        holds = await self.session.execute(
-            select(Hold)
+        claimed = await self.session.execute(
+            select(func.coalesce(func.sum(HoldAllocation.units), 0))
+            .join(Hold, HoldAllocation.hold_id == Hold.id)
+            .where(
+                Hold.facility_id == facility_id,
+                HoldAllocation.resource_type == resource_type,
+                Hold.state == HoldState.ACTIVE,
+                Hold.expires_at > server_time,
+            )
+        )
+        total_claimed = claimed.scalar_one() or 0
+        if total_claimed <= free:
+            return []
+
+        rows = await self.session.execute(
+            select(Hold.incident_id)
             .join(HoldAllocation, HoldAllocation.hold_id == Hold.id)
             .where(
                 Hold.facility_id == facility_id,
@@ -359,17 +373,38 @@ class CoordinationRepository:
                 Hold.state == HoldState.ACTIVE,
                 Hold.expires_at > server_time,
             )
-            .with_for_update()
+            .distinct()
+        )
+        return [row[0] for row in rows.all()]
+
+    async def flag_incident_holds_at_risk(
+        self,
+        incident_id: UUID,
+        resource_type: str,
+        server_time: datetime,
+    ) -> list[Hold]:
+        """Flag the active holds of one incident for a deficient resource.
+
+        The caller holds the incident lock, so the lock order stays
+        incident -> hold -> capacity. A capacity drop never revokes a hold.
+        """
+        holds = await self.session.execute(
+            select(Hold)
+            .join(HoldAllocation, HoldAllocation.hold_id == Hold.id)
+            .where(
+                Hold.incident_id == incident_id,
+                HoldAllocation.resource_type == resource_type,
+                Hold.state == HoldState.ACTIVE,
+                Hold.expires_at > server_time,
+            )
+            .order_by(Hold.created_at, Hold.id)
+            .with_for_update(of=Hold)
         )
         active_holds = list(holds.scalars().unique().all())
 
         flagged: list[Hold] = []
         for hold in active_holds:
-            allocations = await self.session.execute(
-                select(HoldAllocation).where(HoldAllocation.hold_id == hold.id)
-            )
-            units = sum(a.units for a in allocations.scalars().all())
-            if units > free and not hold.risk_at_risk:
+            if not hold.risk_at_risk:
                 hold.risk_at_risk = True
                 hold.version += 1
                 flagged.append(hold)
@@ -377,6 +412,28 @@ class CoordinationRepository:
         if flagged:
             await self.session.flush()
 
+        return flagged
+
+    async def flag_holds_at_risk(
+        self,
+        facility_id: UUID,
+        resource_type: str,
+        server_time: datetime,
+    ) -> list[Hold]:
+        """Flag every active hold of a deficient resource.
+
+        The conservative rule: when the confirmed free count no longer covers
+        the outstanding obligations of a resource, every active hold of that
+        resource is flagged at risk. No loser is chosen and no hold is
+        silently cancelled; the crew/dispatch decide what to do.
+        """
+        flagged: list[Hold] = []
+        for incident_id in await self.get_deficient_incident_ids(
+            facility_id, resource_type, server_time
+        ):
+            flagged.extend(
+                await self.flag_incident_holds_at_risk(incident_id, resource_type, server_time)
+            )
         return flagged
 
     # Idempotency

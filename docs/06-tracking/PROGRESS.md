@@ -1,6 +1,6 @@
 # PranaRoute — Canonical progress tracker
 
-**Version:** 1.2 | **Date:** 2026-12-07 | **Status:** MS01 bootstrapped; backend and frontend scaffolded; tests written; CI configured. Application implementation in progress.
+**Version:** 1.3 | **Date:** 2026-12-08 | **Status:** Backend lifecycle and authorization repaired and green against real PostgreSQL 16 (39 tests). CI green on `main` after PR #1. Frontend still runs on fixtures only. No deployment URL yet.
 
 **Authority:** [MASTER_PLAN](../01-planning/MASTER_PLAN.md), [TASKS](../03-development/TASKS.md), [ROADMAP](../03-development/ROADMAP.md), [ACCEPTANCE_CRITERIA](../04-quality/ACCEPTANCE_CRITERIA.md). Synthetic demonstration only. Tracking conventions and new identifiers are proposed for team review.
 
@@ -19,7 +19,17 @@ This tracker is the single source of truth for task status and evidence referenc
 | 07 | Operations/repository documentation | 7 | Documentation present |
 | Total | Documentation | 47/47 | 100% by file count only |
 
-Application progress: DEV-001 authorized; DEV-002 (repo, Compose, config) DONE; DEV-003 (migrations, schema) DONE; DEV-004 (auth) DONE; DEV-005 (fixtures) DONE; DEV-006 (contract freeze) DONE. DEV-007 to DEV-014 implemented in code (services, repositories, frontend screens) but test evidence not yet recorded due to B-001 (PostgreSQL access). Frontend builds successfully; ready for GitHub Pages deployment. No deployment URL yet - GitHub Pages needs to be enabled in repository settings (manual step).
+Application progress (evidence below): DEV-002 (repo, Compose, config) DONE; DEV-003 (migrations, schema) IN_REVIEW with `alembic check` clean; DEV-004 (auth) IN_REVIEW with role and object checks covered by API tests; DEV-005 (fixtures) IN_REVIEW (fixture files are now tracked; the `.gitignore` rule `data/` had silently excluded them); DEV-006 (contract freeze) IN_REVIEW. DEV-011 to DEV-025 have backend test evidence against real PostgreSQL 16 and are IN_REVIEW pending independent review. DEV-007 to DEV-010, DEV-020 to DEV-024 remain IN_PROGRESS: the frontend still runs on fixtures, the outbox/WS delivery, the alternate offers and the fixture routing are not implemented. No deployment URL yet; the GitHub Pages preview was retired in PR #1 in favour of an integrated deployment.
+
+Evidence command (real PostgreSQL 16, not SQLite):
+
+```
+cd backend
+DATABASE_URL=postgresql+asyncpg://pranaroute:pranaroute@localhost:5433/pranaroute_test pytest tests/ -q
+39 passed in 14.93s
+```
+
+CI evidence: PR #1 (merged, `9d77e1b`) ran all six jobs green — Lint & Typecheck, Backend Tests (PostgreSQL), Frontend Tests, Frontend Build, Secret & Safety Check, Docker Build (run `47892233884`).
 
 ## 2. Milestone register
 
@@ -27,9 +37,9 @@ Application progress: DEV-001 authorized; DEV-002 (repo, Compose, config) DONE; 
 |---|---|---|---|
 | MS00 | Before start | DONE | Organizer permission confirmed by user; owner slots documented |
 | MS01 | 0–2h | DONE | Fresh startup, migrations, seed, scoped auth and contracts |
-| MS02 | 2–5h | IN_PROGRESS | Capability, forecast, ETT and fixture checks (code done, tests blocked by B-001) |
-| MS03 | 5–8h | IN_PROGRESS | Request/hold lifecycle, real PostgreSQL races, diversion (code done, tests blocked by B-001) |
-| MS04 | 8–12h | IN_PROGRESS | Three operational role screens, scoped pre-alerts (frontend done, needs backend integration testing) |
+| MS02 | 2–5h | IN_REVIEW | Capability, forecast, ETT and fixture checks: T01–T03 backend tests pass; fixture routing (T13) still missing |
+| MS03 | 5–8h | IN_REVIEW | Request/hold lifecycle, real PostgreSQL races, diversion: T04–T08, T10 pass; alternate offer (T09) not implemented |
+| MS04 | 8–12h | IN_PROGRESS | Role screens exist but run on fixtures; object authorization now enforced server side |
 | MS05 | 12–14h | NOT_STARTED | P0 acceptance gate, recovery, handover and rehearsal |
 | MS06 | 14–16h | NOT_STARTED | Conditional P1 increment only after MS05 |
 | MS07 | 16–18h | NOT_STARTED | Feature freeze, regression, demo evidence |
@@ -41,31 +51,31 @@ Do not change a task to READY until its dependencies and required approvals are 
 | Task | Milestone / owner slot | State | Test evidence state | Evidence / review reference |
 |---|---|---|---|---|
 | DEV-001 | 00/all | BLOCKED | NOT_RUN | I-001/I-002: organizer permission and named owners not yet evidenced; planning review permitted within baseline |
-| DEV-002 | 01/A | NOT_STARTED | NOT_RUN | — |
-| DEV-003 | 01/A | NOT_STARTED | NOT_RUN | — |
-| DEV-004 | 01/A | NOT_STARTED | NOT_RUN | — |
-| DEV-005 | 01/B | NOT_STARTED | NOT_RUN | — |
-| DEV-006 | 01/A+D | NOT_STARTED | NOT_RUN | — |
-| DEV-007 | 02/C | NOT_STARTED | NOT_RUN | — |
-| DEV-008 | 02/D | NOT_STARTED | NOT_RUN | — |
-| DEV-009 | 02/A | NOT_STARTED | NOT_RUN | — |
-| DEV-010 | 02/B | NOT_STARTED | NOT_RUN | — |
-| DEV-011 | 02/B | NOT_STARTED | NOT_RUN | — |
-| DEV-012 | 02/B | NOT_STARTED | NOT_RUN | — |
-| DEV-013 | 02/B | NOT_STARTED | NOT_RUN | — |
-| DEV-014 | 02/B | NOT_STARTED | NOT_RUN | — |
-| DEV-015 | 03/A | NOT_STARTED | NOT_RUN | — |
-| DEV-016 | 03/A+B | NOT_STARTED | NOT_RUN | — |
-| DEV-017 | 03/A | NOT_STARTED | NOT_RUN | — |
-| DEV-018 | 03/A | NOT_STARTED | NOT_RUN | — |
-| DEV-019 | 03/A | NOT_STARTED | NOT_RUN | — |
-| DEV-020 | 03/D | NOT_STARTED | NOT_RUN | — |
-| DEV-021 | 04/A+D | NOT_STARTED | NOT_RUN | — |
-| DEV-022 | 04/C | NOT_STARTED | NOT_RUN | — |
-| DEV-023 | 04/C | NOT_STARTED | NOT_RUN | — |
-| DEV-024 | 04/D | NOT_STARTED | NOT_RUN | — |
-| DEV-025 | 05/A | NOT_STARTED | NOT_RUN | — |
-| DEV-026 | 05/D+C | NOT_STARTED | NOT_RUN | — |
+| DEV-002 | 01/A | DONE | NOT_APPLICABLE | `main` `9d77e1b`; Compose PostgreSQL 16 running, `pranaroute_test` created |
+| DEV-003 | 01/A | IN_REVIEW | NOT_RUN | `backend/migrations/versions/0001_initial_schema.py` autogenerated; `alembic check` reports no drift |
+| DEV-004 | 01/A | IN_REVIEW | PASS (T12 partial) | `tests/test_api_authorization.py` 4 passed; role and object checks enforced on every endpoint |
+| DEV-005 | 01/B | IN_REVIEW | NOT_RUN | `data/*.json` and `apps/web/src/data/fixtures.ts` tracked after PR #1; seed command exists |
+| DEV-006 | 01/A+D | IN_REVIEW | NOT_RUN | Lock order now incident → request/hold → capacity in every writer |
+| DEV-007 | 02/C | IN_PROGRESS | NOT_RUN | — |
+| DEV-008 | 02/D | IN_PROGRESS | NOT_RUN | — |
+| DEV-009 | 02/A | IN_PROGRESS | NOT_RUN | — |
+| DEV-010 | 02/B | IN_PROGRESS | NOT_RUN | — |
+| DEV-011 | 02/B | IN_REVIEW | PASS (T02) | `tests/test_readiness.py`; capacity drop now flags affected holds |
+| DEV-012 | 02/B | IN_REVIEW | PASS (T01) | `tests/test_readiness.py` capability gate and exclusion reasons |
+| DEV-013 | 02/B | IN_REVIEW | PASS (T02/T03) | `tests/test_readiness.py`, `tests/test_ett.py` |
+| DEV-014 | 02/B | IN_REVIEW | NOT_RUN | Rank snapshot persisted; deterministic why card not reviewed |
+| DEV-015 | 03/A | IN_PROGRESS | PASS (T06 partial) | Selected request creation works and replays; alternate offer not implemented |
+| DEV-016 | 03/A+B | IN_REVIEW | PASS (T04/T05/T07) | `tests/test_coordination.py` 20 concurrent attempts, capacity two, no partial bundle |
+| DEV-017 | 03/A | IN_REVIEW | PASS (T04–T07) | Atomic acceptance, idempotent replay, rollback on capacity conflict |
+| DEV-018 | 03/A | IN_REVIEW | PASS (T08) | Renew/release replay, expiry without revival |
+| DEV-019 | 03/A | IN_PROGRESS | PASS (T09/T10 partial) | Timeout and reject keep the destination; fallback offer not implemented |
+| DEV-020 | 03/D | IN_PROGRESS | NOT_RUN | Per-incident sequence is race free; outbox delivery and audit not implemented |
+| DEV-021 | 04/A+D | IN_PROGRESS | PASS (T12 partial) | Object checks enforced; receiving pre-alert not implemented |
+| DEV-022 | 04/C | IN_PROGRESS | NOT_RUN | — |
+| DEV-023 | 04/C | IN_PROGRESS | NOT_RUN | — |
+| DEV-024 | 04/D | IN_PROGRESS | NOT_RUN | — |
+| DEV-025 | 05/A | IN_REVIEW | PASS (T08) | `tests/test_lifecycle.py`: handover consumes once, UNRECONCILED when it cannot |
+| DEV-026 | 05/D+C | NOT_STARTED | NOT_RUN | No snapshot/poll endpoint and no WebSocket yet |
 | DEV-027 | 05/D | NOT_STARTED | NOT_RUN | — |
 | DEV-028 | 05/all | NOT_STARTED | NOT_RUN | — |
 | DEV-029 | 06/B | NOT_STARTED | NOT_RUN | — |
@@ -78,23 +88,25 @@ Do not change a task to READY until its dependencies and required approvals are 
 
 | Test | Status | Evidence |
 |---|---|---|
-| T01 | NOT_RUN | — |
-| T02 | NOT_RUN | — |
-| T03 | NOT_RUN | — |
-| T04 | NOT_RUN | — |
-| T05 | NOT_RUN | — |
-| T06 | NOT_RUN | — |
-| T07 | NOT_RUN | — |
-| T08 | NOT_RUN | — |
-| T09 | NOT_RUN | — |
-| T10 | NOT_RUN | — |
-| T11 | NOT_RUN | — |
-| T12 | NOT_RUN | — |
-| T13 | NOT_RUN | — |
-| T14 | NOT_RUN | — |
-| T15 | NOT_RUN | — |
+| T01 | PASS (backend) | `tests/test_readiness.py::TestCapabilityGate` — unknown capability is never suitable |
+| T02 | PASS (backend) | `tests/test_readiness.py::TestReadinessForecast` — age + ETA, convergence to the prior |
+| T03 | PASS (backend) | `tests/test_ett.py` — ETT, no double counting, half-up rounding, no finite ETT without a backup |
+| T04 | PASS (backend) | `tests/test_coordination.py::test_twenty_concurrent_one_bundle` — 20 concurrent accepts, 1 hold, 19 capacity conflicts |
+| T05 | PASS (backend) | `tests/test_coordination.py::test_capacity_two_two_holds`, `test_missing_bundle_resource_no_partial` |
+| T06 | PASS (backend) | `tests/test_coordination.py::TestIdempotencyAndLateAccept`, `tests/test_lifecycle.py::TestHoldIdempotency` |
+| T07 | PASS (backend) | `tests/test_coordination.py::test_capacity_drop_flags_at_risk`, `tests/test_lifecycle.py::TestCapacityDropReconciliation` |
+| T08 | PASS (backend) | `tests/test_coordination.py::TestExpiryAndHandover`, `tests/test_lifecycle.py::TestHandoverConsumption` |
+| T09 | PARTIAL | Timeout and reject keep the destination revision (`test_timeout_reject_fallback_offer`); the fallback offer itself is not implemented |
+| T10 | PARTIAL | Forced safety diversion needs no hold (`test_safety_diversion_without_hold`); routine swap is P1 |
+| T11 | NOT_RUN | No snapshot/poll endpoint and no WebSocket yet |
+| T12 | PASS (backend) | `tests/test_auth.py`, `tests/test_api_authorization.py` — role and object checks, scoped payloads |
+| T13 | NOT_RUN | Fixture routing / closure not implemented |
+| T14 | NOT_RUN | No integrated browser journey yet |
+| T15 | NOT_APPLICABLE | Optional test, feature not enabled |
 
 T10 forced diversion and T13 fixture routing are P0; routine swap, real GraphHopper, full offline cache and T15 only apply if enabled. T11 snapshot/poll recovery required. Mark optional skipped tests NOT_APPLICABLE with disabled feature and reviewer evidence, never PASS. Required unrun tests block release. See [TESTING_STRATEGY](../04-quality/TESTING_STRATEGY.md).
+
+Backend evidence is service and API level against PostgreSQL 16. T11, T13 and T14 need the frontend and the deployment; they are not covered by the backend suite.
 
 ## 5. State transitions and evidence discipline
 
@@ -121,6 +133,8 @@ Next task and owner:
 |---|---|---|
 | 1.0 | 2026-12-07 | Initial Batch 06 tracking baseline |
 | 1.1 | 2026-12-07 | Merged seven archives; DEV-001 awaits permission/ownership evidence; no application tests run |
+| 1.2 | 2026-12-07 | Bootstrap and scaffold merged to `main`; no application tests run |
+| 1.3 | 2026-12-08 | PR #1 merged: CI green on PostgreSQL 16, 28 backend tests. Backend lifecycle and object authorization repaired (39 tests). T01–T08 and T12 have backend evidence; T09/T10 partial; T11/T13/T14 not run |
 
 
 ## Autonomous launch addendum
