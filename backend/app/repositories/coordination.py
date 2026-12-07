@@ -35,6 +35,7 @@ class CoordinationRepository:
         kind: RequestKind,
         bundle: dict[str, Any],
         expires_at: datetime,
+        rank_snapshot_id: UUID | None = None,
     ) -> Request:
         """Create a new request."""
         request = Request(
@@ -46,6 +47,7 @@ class CoordinationRepository:
             bundle=bundle,
             expires_at=expires_at,
             version=1,
+            rank_snapshot_id=rank_snapshot_id,
         )
         self.session.add(request)
         await self.session.flush()

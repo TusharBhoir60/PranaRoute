@@ -122,6 +122,7 @@ class CoordinationService:
             kind=RequestKind.SELECTED,
             bundle=bundle,
             expires_at=expires_at,
+            rank_snapshot_id=data.rank_snapshot_id,
         )
 
         # Store idempotency
@@ -239,8 +240,17 @@ class CoordinationService:
             await self.session.commit()
             raise CapacityConflictError()
 
-        # Calculate hold expiry
-        eta_minutes = 15  # Would come from route
+        # Calculate hold expiry using route ETA from rank snapshot
+        from app.models.incident import RankSnapshot
+
+        rank_snapshot = await self.session.get(RankSnapshot, request.rank_snapshot_id)
+        eta_minutes = 15  # Default fallback
+        if rank_snapshot:
+            for r in rank_snapshot.ranked:
+                if r["facility_id"] == str(request.facility_id):
+                    eta_minutes = r.get("travel_minutes", 15)
+                    break
+
         hold_min_seconds = max(
             settings.hold_initial_min_seconds,
             eta_minutes * 60 + settings.hold_eta_buffer_seconds,

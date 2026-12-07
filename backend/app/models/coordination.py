@@ -78,6 +78,9 @@ class Request(Base, UUIDMixin, TimestampMixin, VersionMixin):
     offer_expires_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )  # For ACCEPTED_OFFER
+    rank_snapshot_id: Mapped[PG_UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("rank_snapshots.id", ondelete="SET NULL"), nullable=True
+    )
     reason_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
     responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     response_actor: Mapped[str | None] = mapped_column(String(100), nullable=True)
