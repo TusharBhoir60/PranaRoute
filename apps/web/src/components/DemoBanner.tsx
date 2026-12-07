@@ -11,7 +11,7 @@ export default function DemoBanner() {
       </div>
       <button
         onClick={() => {
-          const banner = document.querySelector('.demo-banner')
+          const banner = document.querySelector('.demo-banner') as HTMLElement | null
           if (banner) banner.style.display = 'none'
         }}
         className="text-white hover:text-gray-200 transition-colors"

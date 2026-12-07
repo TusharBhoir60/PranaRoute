@@ -2,7 +2,13 @@ import { useState } from 'react'
 import { X, MapPin, Clock, HeartPulse, Flag, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react'
 import { Incident, RankResponse, RankedFacility, ExcludedFacility } from '@/api/types'
 import { api } from '@/api/client'
-import { QUALITY_COLORS } from './IncidentCard'
+
+const QUALITY_COLORS: Record<string, string> = {
+  HIGH: 'bg-green-100 text-green-700',
+  MEDIUM: 'bg-yellow-100 text-yellow-700',
+  LOW: 'bg-orange-100 text-orange-700',
+  UNKNOWN: 'bg-gray-100 text-gray-700',
+}
 
 interface RankModalProps {
   isOpen: boolean

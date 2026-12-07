@@ -1,6 +1,6 @@
 import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig } from 'axios'
 import { DEMO_MODE, DEMO_INCIDENTS, DEMO_HOSPITALS, DEMO_RANKED, DEMO_EXCLUDED, DEMO_USER } from '@/data/fixtures'
-import { Incident, Hospital, RankResponse, RankedFacility, ExcludedFacility, User, LoginResponse } from '@/api/types'
+import { Incident, RankResponse, User } from '@/api/types'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api/v1'
 const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL || 'ws://localhost:8000'
@@ -34,7 +34,7 @@ class ApiClient {
       return config
     })
 
-    // Response interceptor - in demo mode, simulate API responses
+    // Response interceptor - in demo mode, fall back to fixtures for all API calls
     this.client.interceptors.response.use(
       (response) => response,
       async (error: AxiosError) => {
@@ -108,6 +108,11 @@ class ApiClient {
     return { data: { demo_mode: true } }
   }
 
+  // Helper to unwrap response data consistently
+  private unwrap<T>(response: { data: T }): T {
+    return response.data
+  }
+
   setCsrfToken(token: string) {
     this.csrfToken = token
   }
@@ -119,22 +124,22 @@ class ApiClient {
   // Auth
   async login(login: string, password: string) {
     if (this.demoMode) {
-      return { data: { access_token: 'demo-token', token_type: 'bearer', expires_in: 28800, user: DEMO_USER, demo_mode: true } }
+      return { access_token: 'demo-token', token_type: 'bearer', expires_in: 28800, user: DEMO_USER, demo_mode: true }
     }
     const response = await this.client.post('/auth/login', { login, password })
-    return response
+    return response.data
   }
 
   async logout() {
-    if (this.demoMode) return { data: { message: 'Logged out' } }
+    if (this.demoMode) return { message: 'Logged out' }
     const response = await this.client.post('/auth/logout')
-    return response
+    return response.data
   }
 
   async getMe() {
-    if (this.demoMode) return { data: DEMO_USER }
+    if (this.demoMode) return DEMO_USER
     const response = await this.client.get('/auth/me')
-    return response
+    return response.data
   }
 
   // Incidents
@@ -156,10 +161,10 @@ class ApiClient {
         handed_over_at: null,
         cancelled_at: null,
       }
-      return { data: newIncident }
+      return newIncident
     }
     const response = await this.client.post('/incidents', data)
-    return response
+    return response.data
   }
 
   async listIncidents(params?: { state?: string }) {
@@ -168,68 +173,68 @@ class ApiClient {
       if (params?.state) {
         incidents = incidents.filter((i) => i.state === params.state)
       }
-      return { data: incidents }
+      return incidents
     }
     const response = await this.client.get('/incidents', { params })
-    return response
+    return response.data
   }
 
   async getIncident(id: string) {
     if (this.demoMode) {
       const incident = DEMO_INCIDENTS.find((i) => i.id === id)
-      if (incident) return { data: incident }
+      if (incident) return incident
       throw new Error('Not found')
     }
     const response = await this.client.get(`/incidents/${id}`)
-    return response
+    return response.data
   }
 
   async confirmIntake(id: string, data: any) {
-    if (this.demoMode) return { data: { ...DEMO_INCIDENTS[0], id } }
+    if (this.demoMode) return { ...DEMO_INCIDENTS[0], id }
     const response = await this.client.post(`/incidents/${id}/intake`, data)
-    return response
+    return response.data
   }
 
   async markEnRoute(id: string, data: any) {
-    if (this.demoMode) return { data: { ...DEMO_INCIDENTS[0], id, state: 'EN_ROUTE' } }
+    if (this.demoMode) return { ...DEMO_INCIDENTS[0], id, state: 'EN_ROUTE' }
     const response = await this.client.post(`/incidents/${id}/en-route`, data)
-    return response
+    return response.data
   }
 
   async confirmDestination(id: string, data: any) {
-    if (this.demoMode) return { data: { ...DEMO_INCIDENTS[0], id, destination_facility_id: data.facility_id } }
+    if (this.demoMode) return { ...DEMO_INCIDENTS[0], id, destination_facility_id: data.facility_id }
     const response = await this.client.post(`/incidents/${id}/destination`, data)
-    return response
+    return response.data
   }
 
   async submitVitals(id: string, data: any) {
-    if (this.demoMode) return { data: { ...DEMO_INCIDENTS[0], id } }
+    if (this.demoMode) return { ...DEMO_INCIDENTS[0], id }
     const response = await this.client.post(`/incidents/${id}/vitals`, data)
-    return response
+    return response.data
   }
 
   async markArrived(id: string, data: any) {
-    if (this.demoMode) return { data: { ...DEMO_INCIDENTS[0], id, state: 'ARRIVED' } }
+    if (this.demoMode) return { ...DEMO_INCIDENTS[0], id, state: 'ARRIVED' }
     const response = await this.client.post(`/incidents/${id}/arrive`, data)
-    return response
+    return response.data
   }
 
   async handover(id: string, data: any) {
-    if (this.demoMode) return { data: { ...DEMO_INCIDENTS[0], id, state: 'HANDED_OVER' } }
+    if (this.demoMode) return { ...DEMO_INCIDENTS[0], id, state: 'HANDED_OVER' }
     const response = await this.client.post(`/incidents/${id}/handover`, data)
-    return response
+    return response.data
   }
 
   async cancelIncident(id: string, data: any) {
-    if (this.demoMode) return { data: { ...DEMO_INCIDENTS[0], id, state: 'CANCELLED' } }
+    if (this.demoMode) return { ...DEMO_INCIDENTS[0], id, state: 'CANCELLED' }
     const response = await this.client.post(`/incidents/${id}/cancel`, data)
-    return response
+    return response.data
   }
 
   // Ranking
-  async rankHospitals(id: string, data: any) {
+  async rankHospitals(id: string, data: any): Promise<RankResponse> {
     if (this.demoMode) {
-      const rankResponse: RankResponse = {
+      return {
         rank_snapshot_id: `snapshot-${Date.now()}`,
         incident_id: id,
         destination_revision: 0,
@@ -237,85 +242,84 @@ class ApiClient {
         excluded: DEMO_EXCLUDED,
         computed_at: new Date().toISOString(),
       }
-      return { data: rankResponse }
     }
     const response = await this.client.post(`/incidents/${id}/rank`, data)
-    return response
+    return response.data
   }
 
   // Requests
   async createRequest(incidentId: string, data: any) {
-    if (this.demoMode) return { data: { id: `request-${Date.now()}`, incident_id: incidentId, ...data, state: 'PENDING' } }
+    if (this.demoMode) return { id: `request-${Date.now()}`, incident_id: incidentId, ...data, state: 'PENDING' }
     const response = await this.client.post(`/incidents/${incidentId}/requests`, data)
-    return response
+    return response.data
   }
 
   async acceptRequest(requestId: string, data: any) {
-    if (this.demoMode) return { data: { request_id: requestId, state: 'ACCEPTED_HELD' } }
+    if (this.demoMode) return { request_id: requestId, state: 'ACCEPTED_HELD' }
     const response = await this.client.post(`/requests/${requestId}/accept`, data)
-    return response
+    return response.data
   }
 
   async rejectRequest(requestId: string, data: any) {
-    if (this.demoMode) return { data: { id: requestId, state: 'REJECTED' } }
+    if (this.demoMode) return { id: requestId, state: 'REJECTED' }
     const response = await this.client.post(`/requests/${requestId}/reject`, data)
-    return response
+    return response.data
   }
 
   // Holds
   async renewHold(holdId: string, data: any) {
-    if (this.demoMode) return { data: { id: holdId, state: 'ACTIVE' } }
+    if (this.demoMode) return { id: holdId, state: 'ACTIVE' }
     const response = await this.client.post(`/holds/${holdId}/renew`, data)
-    return response
+    return response.data
   }
 
   async releaseHold(holdId: string, data: any) {
-    if (this.demoMode) return { data: { id: holdId, state: 'RELEASED' } }
+    if (this.demoMode) return { id: holdId, state: 'RELEASED' }
     const response = await this.client.post(`/holds/${holdId}/release`, data)
-    return response
+    return response.data
   }
 
   // Hospitals
   async listHospitals() {
-    if (this.demoMode) return { data: DEMO_HOSPITALS }
+    if (this.demoMode) return DEMO_HOSPITALS
     const response = await this.client.get('/hospitals')
-    return response
+    return response.data
   }
 
   async getHospital(id: string) {
     if (this.demoMode) {
       const hospital = DEMO_HOSPITALS.find((h) => h.id === id)
-      if (hospital) return { data: hospital }
+      if (hospital) return hospital
       throw new Error('Not found')
     }
     const response = await this.client.get(`/hospitals/${id}`)
-    return response
+    return response.data
   }
 
   async submitReadiness(facilityId: string, data: any) {
-    if (this.demoMode) return { data: { id: `report-${Date.now()}`, disposition: 'ACCEPTED', message: 'Readiness report accepted' } }
+    if (this.demoMode) return { id: `report-${Date.now()}`, disposition: 'ACCEPTED', message: 'Readiness report accepted' }
     const response = await this.client.post(`/hospitals/${facilityId}/readiness`, data)
-    return response
+    return response.data
   }
 
   async listHospitalRequests(facilityId: string, state?: string) {
-    if (this.demoMode) return { data: [] }
+    if (this.demoMode) return []
     const response = await this.client.get(`/hospitals/${facilityId}/requests`, { params: { state } })
-    return response
+    return response.data
   }
 
   // Events
-  async getEvents(incidentId: string, after: number = 0, limit: number = 100) {
-    if (this.demoMode) return { data: { events: [], next_sequence: null } }
-    const response = await this.client.get(`/incidents/${incidentId}/events`, { params: { after, limit } })
-    return response
+  async getEvents(_incidentId: string, after: number = 0, limit: number = 100) {
+    if (this.demoMode) return { events: [], next_sequence: null }
+    const response = await this.client.get(`/incidents/${_incidentId}/events`, { params: { after, limit } })
+    return response.data
   }
 
   // Simulation
   async resetSimulation(scenario: string = 'default') {
-    if (this.demoMode) return { data: { message: 'Simulation reset', scenario } }
+    if (this.demoMode) return { message: 'Simulation reset', scenario }
     const response = await this.client.post('/simulation/reset', { fixture_scenario: scenario, confirm: true })
-    return response
+    return response.data
   }
 }
 

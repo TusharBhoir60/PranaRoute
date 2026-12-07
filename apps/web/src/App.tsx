@@ -9,7 +9,6 @@ import HospitalDashboard from '@/features/hospital/HospitalDashboard'
 import AdminDashboard from '@/features/admin/AdminDashboard'
 import DemoBanner from '@/components/DemoBanner'
 import Layout from '@/components/Layout'
-import LoadingSpinner from '@/components/LoadingSpinner'
 
 function PrivateRoute({ children, allowedRoles }: { children: React.ReactNode; allowedRoles?: string[] }) {
   const { isAuthenticated, user, hasRole } = useAuthStore()
@@ -34,8 +33,9 @@ function App() {
       if (isAuthenticated) return
       try {
         const response = await api.getMe()
-        if (response.user) {
-          login(response.user)
+        const user = (response as any).data?.user || (response as any).data
+        if (user) {
+          login(user)
         }
       } catch {
         // Not authenticated

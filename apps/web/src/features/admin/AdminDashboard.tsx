@@ -1,6 +1,5 @@
-import { Settings, AlertTriangle, RefreshCw, Database, ShieldCheck, Users } from 'lucide-react'
+import { AlertTriangle, ShieldCheck, Database, Users } from 'lucide-react'
 import { useState } from 'react'
-import { api } from '@/api/client'
 
 export default function AdminDashboard() {
   const [activeTab, setActiveTab] = useState<'overview' | 'scenarios' | 'events'>('overview')
@@ -23,9 +22,9 @@ export default function AdminDashboard() {
 
       <div className="flex gap-4 border-b border-gray-200">
         {[
-          { key: 'overview', label: 'Overview', icon: <ShieldCheck className="w-4 h-4" /> },
-          { key: 'scenarios', label: 'Scenarios', icon: <Database className="w-4 h-4" /> },
-          { key: 'events', label: 'Events', icon: <Users className="w-4 h-4" /> },
+          { key: 'overview' as const, label: 'Overview', icon: <ShieldCheck className="w-4 h-4" /> },
+          { key: 'scenarios' as const, label: 'Scenarios', icon: <Database className="w-4 h-4" /> },
+          { key: 'events' as const, label: 'Events', icon: <Users className="w-4 h-4" /> },
         ].map((tab) => (
           <button
             key={tab.key}
