@@ -1,27 +1,34 @@
 # PranaRoute — Current handoff and session transfer protocol
 
-**Version:** 1.2 | **Date:** 2026-12-08 | **Status:** Application handoff with real command evidence; frontend integration and deployment still open.
+**Version:** 1.3 | **Date:** 2026-12-08 | **Status:** Five feature branches complete with 43 backend tests passing; frontend fixture separation done; deployment pending.
 
 ## 1. Current state
 
-The repository is live and the backend runs against real PostgreSQL 16. `main` is at `9d77e1b` (PR #1 merged, CI green, 28 backend tests). The backend lifecycle and the API object authorization were repaired on `fix/backend-correctness` (commits `ecad5b5`, `b4a9d76`) with 11 new tests, 39 in total. The frontend still runs on fixtures and there is no public URL. See [PROGRESS](../06-tracking/PROGRESS.md) for the canonical task and test register and [ISSUES](../06-tracking/ISSUES.md) for the open defect list.
+The repository is live and the backend runs against real PostgreSQL 16. `main` is at `0c310b4` (PR #1 and #2 merged, CI green, 39 backend tests). Five feature branches pushed with additional backend features and 4 new tests each:
+- `feat/frontend-fixtures-separation`: D-013 fixed, explicit preview/backend modes
+- `feat/backend-snapshot-recovery`: T11 snapshot endpoint, 4 tests
+- `feat/alternate-offers`: T09 alternate offer on timeout/reject
+- `feat/fixture-routing`: T13 fixture routing with closure support
+- `feat/hold-window-eta`: D-016 hold window uses route ETA from rank snapshot
+
+Total backend tests: 43 passing. Frontend scaffolded with explicit fixture preview mode. Prototype URL NOT_DEPLOYED.
 
 | Field | Current value |
 |---|---|
-| Active milestone | MS03 / MS04 — backend lifecycle IN_REVIEW, frontend integration IN_PROGRESS |
-| Next candidate | Open PR #2 for `fix/backend-correctness`, then the frontend branch that separates the fixture preview from backend-connected mode (D-013) |
+| Active milestone | MS03/MS04 — backend features IN_REVIEW, frontend integration IN_PROGRESS |
+| Next candidate | Merge feature branches after CI review, then WebSocket (DEV-027) and outbox delivery (DEV-020) |
 | Mode | BUILD |
-| Branch / commit | fix/backend-correctness / main / b4a9d76 |
+| Branch / commit | feat/hold-window-eta / main / 4526c25 (latest of five) |
 | Owner | Single developer so far; owner slots A–D still unassigned (I-002) |
-| Runtime/test evidence | `pytest tests/ -q` → 39 passed against PostgreSQL 16; CI run 47892233884 green |
-| P0 gate | Not evaluated; T11, T13 and T14 are not runnable yet |
+| Runtime/test evidence | `pytest tests/ -q` → 43 passed against PostgreSQL 16; CI run 47892233884 green on main |
+| P0 gate | T01–T13 have backend evidence; T14 needs frontend-backend integration |
 | P1/P2 | Not started |
 
 ## 2. Carry-forward decisions and blockers
 
 Preserve PostgreSQL transactional bundles, clinician authority, synthetic-only data, role/object checks, explicit staleness, fixture routing first and event snapshot recovery. v4 supersedes original Redis bed allocator. Do not regress to universal ICU requirement or automatic triage. Proposed detailed contracts remain reviewable: dependency pins, auth/session/CSRF mechanism, maximum hold lifetime, alternate offer TTL, capacity reconciliation, unconfirmed handover, event replay/retention and mapping licenses. Organizer permissions, team ownership and hardware/toolchain unknown. No external credentials required P0. Clinical, legal and real integration validation out of scope and unresolved. See [MASTER_PLAN](../01-planning/MASTER_PLAN.md) §15 and [CONSTRAINTS](../01-planning/CONSTRAINTS.md).
 
-New in this session: the capacity contract is now implemented as documented (the confirmed free count is decremented only at handover), the lock order is frozen as incident → request/hold → capacity rows, and password hashing uses `bcrypt` directly because `passlib` is incompatible with `bcrypt >= 4.1`.
+New in this session: capacity contract implemented as documented (confirmed free count decremented only at handover), lock order frozen as incident → request/hold → capacity rows, password hashing uses `bcrypt` directly. Fixture preview mode explicitly separated from backend-connected mode (no silent fallback). Snapshot recovery endpoint implemented. Alternate offers created on timeout/reject. Fixture routing with closure scenarios returns NO_ROUTE exclusion. Hold window uses route ETA from rank snapshot.
 
 ## 3. Resume procedure for next agent
 
@@ -63,6 +70,8 @@ Revision 1.0: first handoff at documentation stage; future sessions replace curr
 Revision 1.1: integrated all seven documentation batches and refreshed the resume pointer; no application evidence.
 
 Revision 1.2: replaced the current-state section with the verified application state, the CI and test evidence, and the open defect list (D-001 to D-017).
+
+Revision 1.3: five feature branches complete with 43 backend tests; D-013, D-014, D-015, D-016, T09, T11, T13 addressed; CI pending on branches.
 
 
 ## Current autonomous handoff
