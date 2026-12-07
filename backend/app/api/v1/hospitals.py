@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.api.v1.guards import require_object_permission
 from app.core.auth import get_current_user_id
 from app.core.database import get_db
 from app.core.errors import ForbiddenError
@@ -77,6 +78,7 @@ async def get_hospital(
 ):
     """Get hospital details."""
     check_permission(current_user, "hospital:read")
+    await require_object_permission(db, current_user, "hospital:read", "facility", facility_id)
 
     result = await db.execute(
         select(Facility)

@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.guards import require_object_permission
 from app.core.auth import get_current_user_id
 from app.core.database import get_db
 from app.core.errors import ForbiddenError
@@ -50,7 +51,7 @@ async def rank_hospitals(
 ):
     """Rank hospitals for incident."""
     check_permission(current_user, "incident:rank")
-    # Object permission check would go here
+    await require_object_permission(db, current_user, "incident:rank", "incident", incident_id)
 
     service = RankingService(db)
     response = await service.rank_hospitals(incident_id, data, current_user)

@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.guards import require_object_permission
 from app.core.auth import get_current_user_id
 from app.core.database import get_db
 from app.core.errors import ForbiddenError
@@ -48,7 +49,7 @@ async def renew_hold(
 ):
     """Renew hold (hospital)."""
     check_permission(current_user, "hold:renew")
-    # Object permission check
+    await require_object_permission(db, current_user, "hold:renew", "hold", hold_id)
 
     service = CoordinationService(db)
     hold = await service.renew_hold(hold_id, data, current_user, idempotency_key)
@@ -66,7 +67,7 @@ async def release_hold(
 ):
     """Release hold (crew or hospital)."""
     check_permission(current_user, "hold:release")
-    # Object permission check
+    await require_object_permission(db, current_user, "hold:release", "hold", hold_id)
 
     service = CoordinationService(db)
     hold = await service.release_hold(hold_id, data, current_user, idempotency_key)

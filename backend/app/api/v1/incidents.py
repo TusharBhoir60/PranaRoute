@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.guards import require_object_permission
 from app.core.auth import get_current_user_id
 from app.core.database import get_db
 from app.core.errors import ForbiddenError
@@ -46,19 +47,6 @@ def check_permission(user: User, permission: str) -> None:
 
     if not has_permission(user.role.value, permission):
         raise ForbiddenError(f"Permission denied: {permission}")
-
-
-def check_object_permission(user: User, permission: str, target_type: str, target_id: UUID) -> None:
-    """Check object-level permission (simplified)."""
-    # In reality, this would call AuthService.check_object_permission
-    # For now, basic role checks
-    if target_type == "incident":
-        if user.role.value == "HOSPITAL":
-            # Hospital can only access their own facility incidents
-            # This would need a DB check
-            pass
-    # For demo, allow all authenticated users
-    pass
 
 
 @router.post("", response_model=IncidentResponse, status_code=status.HTTP_201_CREATED)
@@ -137,7 +125,7 @@ async def get_incident(
         raise HTTPException(status_code=404, detail="Incident not found")
 
     # Check object permission
-    check_object_permission(current_user, "incident:read", "incident", incident_id)
+    await require_object_permission(db, current_user, "incident:read", "incident", incident_id)
 
     return IncidentResponse.model_validate(incident)
 
@@ -153,7 +141,7 @@ async def confirm_intake(
 ):
     """Confirm clinician-entered intake."""
     check_permission(current_user, "incident:update")
-    check_object_permission(current_user, "incident:update", "incident", incident_id)
+    await require_object_permission(db, current_user, "incident:update", "incident", incident_id)
 
     service = IncidentService(db)
     incident = await service.confirm_intake(incident_id, data, current_user)
@@ -171,7 +159,7 @@ async def mark_en_route(
 ):
     """Mark incident as en route."""
     check_permission(current_user, "incident:update")
-    check_object_permission(current_user, "incident:update", "incident", incident_id)
+    await require_object_permission(db, current_user, "incident:update", "incident", incident_id)
 
     service = IncidentService(db)
     incident = await service.mark_en_route(incident_id, data, current_user)
@@ -189,7 +177,9 @@ async def confirm_destination(
 ):
     """Confirm destination (selected or alternate offer conversion)."""
     check_permission(current_user, "incident:destination")
-    check_object_permission(current_user, "incident:destination", "incident", incident_id)
+    await require_object_permission(
+        db, current_user, "incident:destination", "incident", incident_id
+    )
 
     service = IncidentService(db)
     incident = await service.confirm_destination(incident_id, data, current_user)
@@ -207,7 +197,7 @@ async def submit_vitals(
 ):
     """Submit vitals sample."""
     check_permission(current_user, "incident:vitals")
-    check_object_permission(current_user, "incident:vitals", "incident", incident_id)
+    await require_object_permission(db, current_user, "incident:vitals", "incident", incident_id)
 
     service = IncidentService(db)
     incident = await service.submit_vitals(incident_id, data, current_user)
@@ -225,7 +215,7 @@ async def mark_arrived(
 ):
     """Mark incident as arrived."""
     check_permission(current_user, "incident:arrive")
-    check_object_permission(current_user, "incident:arrive", "incident", incident_id)
+    await require_object_permission(db, current_user, "incident:arrive", "incident", incident_id)
 
     service = IncidentService(db)
     incident = await service.mark_arrived(incident_id, data, current_user)
@@ -243,7 +233,7 @@ async def handover(
 ):
     """Hospital handover acknowledgement."""
     check_permission(current_user, "incident:handover")
-    check_object_permission(current_user, "incident:handover", "incident", incident_id)
+    await require_object_permission(db, current_user, "incident:handover", "incident", incident_id)
 
     service = IncidentService(db)
     incident = await service.handover(incident_id, data, current_user)
@@ -261,7 +251,7 @@ async def cancel_incident(
 ):
     """Cancel incident."""
     check_permission(current_user, "incident:cancel")
-    check_object_permission(current_user, "incident:cancel", "incident", incident_id)
+    await require_object_permission(db, current_user, "incident:cancel", "incident", incident_id)
 
     service = IncidentService(db)
     incident = await service.cancel(incident_id, data, current_user)
