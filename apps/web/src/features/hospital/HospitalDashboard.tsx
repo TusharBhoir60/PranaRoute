@@ -43,7 +43,7 @@ export default function HospitalDashboard() {
 
   const { data: incomingRequests = [], isLoading } = useQuery({
     queryKey: ['hospital-requests'],
-    queryFn: () => api.listHospitalRequests('current-facility-id'),
+    queryFn: () => api.listHospitalRequests('demo-facility-id'),
     refetchInterval: 5000,
   })
 
