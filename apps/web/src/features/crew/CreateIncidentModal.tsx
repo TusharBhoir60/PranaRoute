@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { X, MapPin, HeartPulse, AlertTriangle } from 'lucide-react'
-import { api } from '@/api/client'
 import { IncidentCreate } from '@/api/types'
 
 interface CreateIncidentModalProps {

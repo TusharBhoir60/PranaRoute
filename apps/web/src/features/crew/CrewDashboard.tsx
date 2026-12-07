@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Plus, Search, RefreshCw, MapPin, Clock, AlertTriangle, CheckCircle, XCircle, Loader2, ChevronDown, ChevronUp } from 'lucide-react'
+import { Plus, Search, RefreshCw } from 'lucide-react'
 import { api } from '@/api/client'
 import { Incident, IncidentState, RankResponse, RankedFacility } from '@/api/types'
 import LoadingSpinner from '@/components/LoadingSpinner'
@@ -19,11 +19,13 @@ export default function CrewDashboard() {
   const [showRequestModal, setShowRequestModal] = useState(false)
 
   // Fetch incidents
-  const { data: incidents = [], isLoading, refetch } = useQuery({
+  const { data: incidentsData = [], isLoading, refetch } = useQuery({
     queryKey: ['incidents'],
     queryFn: () => api.listIncidents(),
     refetchInterval: 10000,
   })
+
+  const incidents: Incident[] = Array.isArray(incidentsData) ? incidentsData : []
 
   // Create incident mutation
   const createIncidentMutation = useMutation({
@@ -72,7 +74,7 @@ export default function CrewDashboard() {
     staleTime: 30000,
   })
 
-  const activeIncidents = incidents.filter((i: Incident) => 
+  const activeIncidents = incidents.filter((i: Incident) =>
     i.state === 'CREATED' || i.state === 'EN_ROUTE' || i.state === 'ARRIVED'
   )
 
@@ -136,7 +138,7 @@ export default function CrewDashboard() {
               <IncidentCard
                 key={incident.id}
                 incident={incident}
-                rankData={incident.id === selectedIncident?.id ? rankData : undefined}
+                rankData={incident.id === selectedIncident?.id ? (rankData ?? undefined) : undefined}
                 onSelect={() => setSelectedIncident(incident)}
                 onRank={() => {
                   setSelectedIncident(incident)
@@ -168,6 +170,7 @@ export default function CrewDashboard() {
               <IncidentCard
                 key={incident.id}
                 incident={incident}
+                onSelect={() => setSelectedIncident(incident)}
                 selected={incident.id === selectedIncident?.id}
               />
             ))}
@@ -189,7 +192,7 @@ export default function CrewDashboard() {
             isOpen={showRankModal}
             onClose={() => setShowRankModal(false)}
             incident={selectedIncident}
-            onSubmit={({ data }) => rankMutation.mutate({ incidentId: selectedIncident.id, data })}
+            onSubmit={(data) => rankMutation.mutate({ incidentId: selectedIncident.id, data })}
             isLoading={rankMutation.isPending}
           />
 
@@ -197,8 +200,8 @@ export default function CrewDashboard() {
             isOpen={showDestinationModal}
             onClose={() => setShowDestinationModal(false)}
             incident={selectedIncident}
-            rankData={rankData}
-            onSubmit={({ data }) => destinationMutation.mutate({ incidentId: selectedIncident.id, data })}
+            rankData={rankData ?? undefined}
+            onSubmit={(data) => destinationMutation.mutate({ incidentId: selectedIncident.id, data: { facility_id: data.facility_id, expected_state_version: selectedIncident.state_version, expected_destination_revision: selectedIncident.destination_revision, rank_snapshot_id: rankData?.rank_snapshot_id } })}
             isLoading={destinationMutation.isPending}
           />
 
@@ -206,8 +209,8 @@ export default function CrewDashboard() {
             isOpen={showRequestModal}
             onClose={() => setShowRequestModal(false)}
             incident={selectedIncident}
-            rankData={rankData}
-            onSubmit={({ data }) => requestMutation.mutate({ incidentId: selectedIncident.id, data })}
+            rankData={rankData ?? undefined}
+            onSubmit={(data) => requestMutation.mutate({ incidentId: selectedIncident.id, data: { facility_id: data.facility_id, expected_state_version: selectedIncident.state_version, expected_destination_revision: selectedIncident.destination_revision, rank_snapshot_id: rankData?.rank_snapshot_id } })}
             isLoading={requestMutation.isPending}
           />
         </>

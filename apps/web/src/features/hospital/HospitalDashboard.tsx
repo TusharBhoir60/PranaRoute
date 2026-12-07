@@ -41,11 +41,13 @@ interface HospitalRequestItem {
 export default function HospitalDashboard() {
   const [activeTab, setActiveTab] = useState<'incoming' | 'capacity'>('incoming')
 
-  const { data: incomingRequests = [], isLoading } = useQuery({
+  const { data: incomingRequestsData = [], isLoading } = useQuery({
     queryKey: ['hospital-requests'],
-    queryFn: () => api.listHospitalRequests('current-facility-id'),
+    queryFn: () => api.listHospitalRequests('demo-facility-id'),
     refetchInterval: 5000,
   })
+
+  const incomingRequests: HospitalRequestItem[] = Array.isArray(incomingRequestsData) ? incomingRequestsData : []
 
   return (
     <div className="space-y-6">
@@ -93,7 +95,7 @@ export default function HospitalDashboard() {
       </div>
 
       {activeTab === 'incoming' ? (
-        <IncomingRequestsTab requests={incomingRequests as unknown as HospitalRequestItem[], isLoading} />
+        <IncomingRequestsTab requests={incomingRequests} isLoading={isLoading} />
       ) : (
         <CapacityTab />
       )}

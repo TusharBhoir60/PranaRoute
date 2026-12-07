@@ -6,11 +6,13 @@ import LoadingSpinner from '@/components/LoadingSpinner'
 import IncidentCard from '../crew/IncidentCard'
 
 export default function DispatchDashboard() {
-  const { data: incidents = [], isLoading, refetch } = useQuery({
+  const { data: incidentsData = [], isLoading, refetch } = useQuery({
     queryKey: ['incidents'],
     queryFn: () => api.listIncidents(),
     refetchInterval: 10000,
   })
+
+  const incidents: Incident[] = Array.isArray(incidentsData) ? incidentsData : []
 
   const activeIncidents = incidents.filter((i: Incident) => 
     i.state === 'CREATED' || i.state === 'EN_ROUTE' || i.state === 'ARRIVED'
@@ -48,7 +50,12 @@ export default function DispatchDashboard() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {activeIncidents.map((incident) => (
-            <IncidentCard key={incident.id} incident={incident} />
+            <IncidentCard
+              key={incident.id}
+              incident={incident}
+              onSelect={() => {}}
+              selected={false}
+            />
           ))}
         </div>
       )}

@@ -1,5 +1,5 @@
 import { Outlet, NavLink, useNavigate } from 'react-router-dom'
-import { Menu, X, LogOut, User, Shield, MapPin, HeartPulse, Settings } from 'lucide-react'
+import { Menu, LogOut, User, Shield, MapPin, HeartPulse, Settings } from 'lucide-react'
 import { useState } from 'react'
 import { useAuthStore } from '@/features/auth/store'
 import { api } from '@/api/client'
