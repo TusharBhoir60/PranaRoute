@@ -1,0 +1,111 @@
+import { Routes, Route, Navigate } from 'react-router-dom'
+import { useEffect } from 'react'
+import { useAuthStore } from '@/features/auth/store'
+import { api } from '@/api/client'
+import LoginPage from '@/pages/LoginPage'
+import CrewDashboard from '@/features/crew/CrewDashboard'
+import DispatchDashboard from '@/features/dispatch/DispatchDashboard'
+import HospitalDashboard from '@/features/hospital/HospitalDashboard'
+import AdminDashboard from '@/features/admin/AdminDashboard'
+import DemoBanner from '@/components/DemoBanner'
+import Layout from '@/components/Layout'
+import LoadingSpinner from '@/components/LoadingSpinner'
+
+function PrivateRoute({ children, allowedRoles }: { children: React.ReactNode; allowedRoles?: string[] }) {
+  const { isAuthenticated, user, hasRole } = useAuthStore()
+
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />
+  }
+
+  if (allowedRoles && user && !hasRole(allowedRoles as any)) {
+    return <Navigate to="/unauthorized" replace />
+  }
+
+  return <>{children}</>
+}
+
+function App() {
+  const { isAuthenticated, user, login } = useAuthStore()
+
+  // Check auth on mount
+  useEffect(() => {
+    const checkAuth = async () => {
+      if (isAuthenticated) return
+      try {
+        const response = await api.getMe()
+        if (response.user) {
+          login(response.user)
+        }
+      } catch {
+        // Not authenticated
+      }
+    }
+    checkAuth()
+  }, [isAuthenticated, login])
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <DemoBanner />
+      {isAuthenticated && user ? (
+        <Layout user={user}>
+          <Routes>
+            <Route
+              path="/crew"
+              element={
+                <PrivateRoute allowedRoles={['CREW']}>
+                  <CrewDashboard />
+                </PrivateRoute>
+              }
+            />
+            <Route
+              path="/dispatch"
+              element={
+                <PrivateRoute allowedRoles={['DISPATCH']}>
+                  <DispatchDashboard />
+                </PrivateRoute>
+              }
+            />
+            <Route
+              path="/hospital"
+              element={
+                <PrivateRoute allowedRoles={['HOSPITAL']}>
+                  <HospitalDashboard />
+                </PrivateRoute>
+              }
+            />
+            <Route
+              path="/admin"
+              element={
+                <PrivateRoute allowedRoles={['ADMIN']}>
+                  <AdminDashboard />
+                </PrivateRoute>
+              }
+            />
+            <Route path="/unauthorized" element={<div className="p-8 text-center">Unauthorized</div>} />
+            <Route path="*" element={<Navigate to={getDefaultRoute(user.role)} replace />} />
+          </Routes>
+        </Layout>
+      ) : (
+        <LoginPage />
+      )}
+    </div>
+  )
+}
+
+function getDefaultRoute(role: string): string {
+  switch (role) {
+    case 'CREW':
+      return '/crew'
+    case 'DISPATCH':
+      return '/dispatch'
+    case 'HOSPITAL':
+      return '/hospital'
+    case 'ADMIN':
+      return '/admin'
+    default:
+      return '/login'
+  }
+}
+
+export default App

@@ -1,0 +1,168 @@
+import { Outlet, NavLink, useNavigate } from 'react-router-dom'
+import { Menu, X, LogOut, User, Shield, MapPin, HeartPulse, Settings } from 'lucide-react'
+import { useState } from 'react'
+import { useAuthStore } from '@/features/auth/store'
+import { api } from '@/api/client'
+import { UserRole } from '@/api/types'
+
+interface LayoutProps {
+  user: {
+    id: string
+    login: string
+    role: UserRole
+    facility_id: string | null
+  }
+  children?: React.ReactNode
+}
+
+const ROLE_NAV: Record<UserRole, { path: string; label: string; icon: React.ReactNode }[]> = {
+  CREW: [
+    { path: '/crew', label: 'Dashboard', icon: <HeartPulse className="w-5 h-5" /> },
+  ],
+  DISPATCH: [
+    { path: '/dispatch', label: 'Dashboard', icon: <MapPin className="w-5 h-5" /> },
+  ],
+  HOSPITAL: [
+    { path: '/hospital', label: 'Dashboard', icon: <Shield className="w-5 h-5" /> },
+  ],
+  ADMIN: [
+    { path: '/admin', label: 'Dashboard', icon: <Settings className="w-5 h-5" /> },
+  ],
+}
+
+export default function Layout({ user }: LayoutProps) {
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [userMenuOpen, setUserMenuOpen] = useState(false)
+  const navigate = useNavigate()
+  const logout = useAuthStore((state) => state.logout)
+
+  const handleLogout = async () => {
+    try {
+      await api.logout()
+    } finally {
+      logout()
+      navigate('/login')
+    }
+  }
+
+  const navItems = ROLE_NAV[user.role] || []
+
+  return (
+    <div className="min-h-screen flex">
+      {/* Mobile sidebar backdrop */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 bg-black/50 z-40 lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Sidebar */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-64 bg-white border-r border-gray-200 transform transition-transform duration-200 lg:translate-x-0 ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+        aria-label="Main navigation"
+      >
+        <div className="flex flex-col h-full">
+          {/* Logo */}
+          <div className="p-4 border-b border-gray-200">
+            <h1 className="text-xl font-bold text-primary-700">PranaRoute</h1>
+            <p className="text-xs text-gray-500 mt-1">Synthetic Demo</p>
+          </div>
+
+          {/* Navigation */}
+          <nav className="flex-1 p-4 space-y-1 overflow-y-auto" role="navigation" aria-label="Main">
+            {navItems.map((item) => (
+              <NavLink
+                key={item.path}
+                to={item.path}
+                className={({ isActive }) =>
+                  `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                    isActive
+                      ? 'bg-primary-50 text-primary-700'
+                      : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
+                  }`
+                }
+                onClick={() => setSidebarOpen(false)}
+              >
+                {item.icon}
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
+
+          {/* User info */}
+          <div className="p-4 border-t border-gray-200">
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 rounded-full bg-primary-100 flex items-center justify-center">
+                <User className="w-5 h-5 text-primary-700" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-gray-900 truncate">{user.login}</p>
+                <p className="text-xs text-gray-500 capitalize">{user.role.toLowerCase()}</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main content */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top bar */}
+        <header className="sticky top-0 z-30 bg-white border-b border-gray-200">
+          <div className="flex items-center justify-between h-16 px-4">
+            {/* Mobile menu button */}
+            <button
+              className="lg:hidden p-2 rounded-lg text-gray-600 hover:bg-gray-100"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open menu"
+              aria-expanded={sidebarOpen}
+            >
+              <Menu className="w-6 h-6" />
+            </button>
+
+            {/* Page title */}
+            <h2 className="text-lg font-semibold text-gray-900 lg:ml-4">
+              {navItems.find((n) => n.path === window.location.pathname)?.label || 'Dashboard'}
+            </h2>
+
+            {/* User menu */}
+            <div className="relative">
+              <button
+                className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-gray-100"
+                onClick={() => setUserMenuOpen(!userMenuOpen)}
+                aria-expanded={userMenuOpen}
+                aria-haspopup="true"
+              >
+                <div className="w-8 h-8 rounded-full bg-primary-100 flex items-center justify-center">
+                  <User className="w-5 h-5 text-primary-700" />
+                </div>
+                <span className="hidden sm:block text-sm font-medium text-gray-700">{user.login}</span>
+              </button>
+
+              {userMenuOpen && (
+                <div className="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg border border-gray-200 py-1 z-50">
+                  <button
+                    onClick={handleLogout}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    Sign out
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Content */}
+        <main className="flex-1 p-4 lg:p-6 overflow-auto">
+          {user.role === 'CREW' && <div className="mb-4" role="status" aria-live="polite" />}
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  )
+}

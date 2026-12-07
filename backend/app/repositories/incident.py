@@ -1,0 +1,153 @@
+"""Incident repository."""
+
+from typing import Optional, List
+from uuid import UUID
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, func, and_
+from sqlalchemy.orm import selectinload
+
+from app.models.incident import Incident, ClinicalPayload, RankSnapshot, IncidentState
+from app.models.coordination import Request, RequestState
+from app.models.events import IncidentEvent
+from app.repositories.base import BaseRepository
+
+
+class IncidentRepository(BaseRepository[Incident]):
+    """Incident repository with specialized queries."""
+
+    def __init__(self, session: AsyncSession):
+        super().__init__(Incident, session)
+
+    async def get_with_relations(self, id: UUID) -> Optional[Incident]:
+        """Get incident with all relations loaded."""
+        result = await self.session.execute(
+            select(Incident)
+            .options(
+                selectinload(Incident.crew),
+                selectinload(Incident.destination),
+                selectinload(Incident.clinical_payload),
+                selectinload(Incident.rank_snapshots),
+                selectinload(Incident.requests),
+                selectinload(Incident.events),
+            )
+            .where(Incident.id == id)
+        )
+        return result.scalar_one_or_none()
+
+    async def get_active_for_crew(self, crew_id: UUID) -> List[Incident]:
+        """Get active incidents for a crew."""
+        result = await self.session.execute(
+            select(Incident)
+            .where(
+                Incident.crew_id == crew_id,
+                Incident.state.in_([IncidentState.CREATED, IncidentState.EN_ROUTE, IncidentState.ARRIVED]),
+            )
+            .order_by(Incident.created_at.desc())
+        )
+        return list(result.scalars().all())
+
+    async def get_by_crew_and_state(self, crew_id: UUID, state: IncidentState) -> Optional[Incident]:
+        """Get incident by crew and state (for single active incident per crew)."""
+        result = await self.session.execute(
+            select(Incident)
+            .where(Incident.crew_id == crew_id, Incident.state == state)
+            .order_by(Incident.created_at.desc())
+        )
+        return result.scalar_one_or_none()
+
+    async def create_with_payload(
+        self,
+        crew_id: UUID,
+        location_ref: str,
+        pathway_code: Optional[str] = None,
+        acuity_code: Optional[str] = None,
+        fmc_at: Optional[datetime] = None,
+    ) -> Incident:
+        """Create incident with clinical payload."""
+        from datetime import datetime, timezone
+
+        incident = Incident(
+            crew_id=crew_id,
+            location_ref=location_ref,
+            fmc_at=fmc_at,
+            simulated=True,
+        )
+        self.session.add(incident)
+        await self.session.flush()
+
+        if pathway_code and acuity_code:
+            payload = ClinicalPayload(
+                incident_id=incident.id,
+                pathway_code=pathway_code,
+                acuity_code=acuity_code,
+                observed_at=datetime.now(timezone.utc),
+            )
+            self.session.add(payload)
+            await self.session.flush()
+
+        return incident
+
+    async def lock_incident(self, id: UUID) -> Optional[Incident]:
+        """Lock incident for update."""
+        result = await self.session.execute(
+            select(Incident).where(Incident.id == id).with_for_update()
+        )
+        return result.scalar_one_or_none()
+
+    async def increment_state_version(self, incident: Incident) -> Incident:
+        """Increment incident state version."""
+        incident.state_version += 1
+        incident.version += 1
+        await self.session.flush()
+        return incident
+
+    async def get_pending_request(self, incident_id: UUID) -> Optional[Request]:
+        """Get pending request for incident."""
+        from app.models.coordination import Request
+        result = await self.session.execute(
+            select(Request)
+            .where(Request.incident_id == incident_id, Request.state == RequestState.PENDING)
+            .with_for_update()
+        )
+        return result.scalar_one_or_none()
+
+    async def get_active_hold(self, incident_id: UUID) -> Optional["Hold"]:
+        """Get active hold for incident."""
+        from app.models.coordination import Hold, HoldState
+        result = await self.session.execute(
+            select(Hold)
+            .where(Hold.incident_id == incident_id, Hold.state == HoldState.ACTIVE)
+            .with_for_update()
+        )
+        return result.scalar_one_or_none()
+
+    async def add_event(
+        self,
+        incident_id: UUID,
+        event_type: str,
+        state_version: int,
+        payload: dict,
+    ) -> IncidentEvent:
+        """Add event to incident sequence."""
+        # Get next sequence
+        result = await self.session.execute(
+            select(func.coalesce(func.max(IncidentEvent.sequence), 0) + 1).where(
+                IncidentEvent.incident_id == incident_id
+            )
+        )
+        next_sequence = result.scalar_one()
+
+        event = IncidentEvent(
+            incident_id=incident_id,
+            sequence=next_sequence,
+            event_type=event_type,
+            state_version=state_version,
+            payload=payload,
+        )
+        self.session.add(event)
+        await self.session.flush()
+        return event
+
+
+# Import datetime at top level
+from datetime import datetime, timezone
