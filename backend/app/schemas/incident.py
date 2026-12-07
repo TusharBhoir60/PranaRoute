@@ -101,3 +101,13 @@ class IncidentCancelRequest(BaseModel):
     expected_state_version: int
     reason: str = Field(..., max_length=200)
     model_config = ConfigDict(extra="forbid")
+
+
+class IncidentSnapshotResponse(BaseModel):
+    """Authoritative incident snapshot for recovery (T11)."""
+
+    incident: IncidentResponse
+    events: list[dict]  # Minimal event representation
+    next_sequence: int
+    snapshot_at: datetime
+    model_config = ConfigDict(extra="forbid")
