@@ -46,6 +46,9 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
+# Make the `app` package importable when pytest is run from `backend/`
+# without installing the project (this is how CI runs the suite).
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 100
