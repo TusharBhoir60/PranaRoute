@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Plus, Search, RefreshCw } from 'lucide-react'
-import { api } from '@/api/client'
+import { api, wsManager } from '@/api/client'
 import { Incident } from '@/api/types'
 import IncidentCard from './IncidentCard'
 import CreateIncidentModal from './CreateIncidentModal'
@@ -16,6 +16,22 @@ export default function CrewDashboard() {
   const [showRankModal, setShowRankModal] = useState(false)
   const [showDestinationModal, setShowDestinationModal] = useState(false)
   const [showRequestModal, setShowRequestModal] = useState(false)
+
+  // WebSocket connection for selected incident
+  useEffect(() => {
+    if (selectedIncident) {
+      wsManager.connect(selectedIncident.id, (data) => {
+        // Handle WebSocket messages - could update local state or invalidate queries
+        if (data.type === 'event') {
+          queryClient.invalidateQueries({ queryKey: ['incidents'] })
+          queryClient.invalidateQueries({ queryKey: ['rank', selectedIncident.id] })
+        }
+      })
+    }
+    return () => {
+      wsManager.disconnect()
+    }
+  }, [selectedIncident, queryClient])
 
   // Fetch incidents
   const { data: incidentsData = [], isLoading, refetch } = useQuery({

@@ -29,7 +29,7 @@ export default function LoginPage() {
 
     try {
       const response = await api.login(login, password)
-      loginUser(response.user)
+      loginUser(response.user, response.access_token)
       navigate(getDefaultRoute(response.user.role))
     } catch (err: any) {
       setError(err.response?.data?.error?.message || 'Invalid credentials')
@@ -46,7 +46,7 @@ export default function LoginPage() {
 
     try {
       const response = await api.login(demoLogin, demoPassword)
-      loginUser(response.user)
+      loginUser(response.user, response.access_token)
       navigate(getDefaultRoute(response.user.role))
     } catch (err: any) {
       setError(err.response?.data?.error?.message || 'Demo login failed')

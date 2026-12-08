@@ -5,7 +5,8 @@ import { User, UserRole } from '@/api/types'
 interface AuthState {
   user: User | null
   isAuthenticated: boolean
-  login: (user: User) => void
+  accessToken: string | null
+  login: (user: User, token: string) => void
   logout: () => void
   hasPermission: (permission: string) => boolean
   hasRole: (roles: UserRole[]) => boolean
@@ -82,10 +83,11 @@ export const useAuthStore = create<AuthState>()(
     (set, get) => ({
       user: null,
       isAuthenticated: false,
+      accessToken: null,
 
-      login: (user: User) => set({ user, isAuthenticated: true }),
+      login: (user: User, token: string) => set({ user, isAuthenticated: true, accessToken: token }),
 
-      logout: () => set({ user: null, isAuthenticated: false }),
+      logout: () => set({ user: null, isAuthenticated: false, accessToken: null }),
 
       hasPermission: (permission: string) => {
         const { user } = get()
@@ -101,7 +103,7 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: 'pranaroute-auth',
-      partialize: (state) => ({ user: state.user, isAuthenticated: state.isAuthenticated }),
+      partialize: (state) => ({ user: state.user, isAuthenticated: state.isAuthenticated, accessToken: state.accessToken }),
     }
   )
 )

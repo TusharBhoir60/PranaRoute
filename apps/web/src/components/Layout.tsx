@@ -1,8 +1,8 @@
 import { Outlet, NavLink, useNavigate } from 'react-router-dom'
 import { Menu, LogOut, User, Shield, MapPin, HeartPulse, Settings } from 'lucide-react'
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useAuthStore } from '@/features/auth/store'
-import { api } from '@/api/client'
+import { api, wsManager } from '@/api/client'
 import { UserRole } from '@/api/types'
 import { ConnectionStatusIndicator, StaleDataBanner, ConnectionModeToggle } from './ConnectionStatus'
 
@@ -36,6 +36,11 @@ export default function Layout({ user }: LayoutProps) {
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const navigate = useNavigate()
   const logout = useAuthStore((state) => state.logout)
+
+  // Set WebSocket manager mode when auth changes
+  useEffect(() => {
+    wsManager.setMode(api.currentMode)
+  }, [])
 
   const handleLogout = async () => {
     try {
