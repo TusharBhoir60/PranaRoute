@@ -54,3 +54,11 @@ class RequestRejectRequest(BaseModel):
     expected_destination_revision: int
     reason: str = Field(..., max_length=100)
     model_config = ConfigDict(extra="forbid")
+
+
+class AlternateOfferAcceptRequest(BaseModel):
+    """Accept alternate offer (crew)."""
+
+    expected_request_version: int
+    expected_destination_revision: int
+    model_config = ConfigDict(extra="forbid")
