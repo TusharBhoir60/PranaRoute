@@ -61,4 +61,4 @@ test-results/
 *.tmp
 *.temp
 .tmp/
-temp/
+temp/cookies*.txt
