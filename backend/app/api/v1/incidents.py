@@ -21,6 +21,7 @@ from app.schemas.incident import (
     IncidentHandoverRequest,
     IncidentIntakeRequest,
     IncidentResponse,
+    IncidentSnapshotResponse,
     IncidentVitalsRequest,
 )
 from app.services.incident import IncidentService
@@ -128,6 +129,54 @@ async def get_incident(
     await require_object_permission(db, current_user, "incident:read", "incident", incident_id)
 
     return IncidentResponse.model_validate(incident)
+
+
+@router.get("/{incident_id}/snapshot", response_model=IncidentSnapshotResponse)
+async def get_snapshot(
+    incident_id: UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Get authoritative incident snapshot for recovery (T11).
+
+    Returns the incident state, recent events, and the next event sequence number.
+    Client uses this to recover after disconnect by comparing sequence numbers.
+    """
+    await require_object_permission(db, current_user, "incident:read", "incident", incident_id)
+
+    service = IncidentService(db)
+    incident = await service.get_incident(incident_id)
+    if not incident:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    # Get events after the client's last known sequence (if provided via query param)
+    # For full snapshot, return all events
+    from app.repositories.events import EventRepository
+
+    event_repo = EventRepository(db)
+    events = await event_repo.get_events_after(incident_id, 0, limit=500)
+
+    # Compute next sequence from actual events table (authoritative source)
+    max_sequence = max((e.sequence for e in events), default=0)
+    next_sequence = max_sequence + 1
+
+    from datetime import datetime, timezone
+
+    return IncidentSnapshotResponse(
+        incident=IncidentResponse.model_validate(incident),
+        events=[
+            {
+                "sequence": e.sequence,
+                "event_type": e.event_type,
+                "state_version": e.state_version,
+                "payload": e.payload,
+            }
+            for e in events
+        ],
+        next_sequence=next_sequence,
+        snapshot_at=datetime.now(timezone.utc),
+    )
 
 
 @router.post("/{incident_id}/intake", response_model=IncidentResponse)
