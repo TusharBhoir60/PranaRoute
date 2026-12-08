@@ -114,15 +114,27 @@ cd backend
 alembic downgrade -1  # or specific revision
 ```
 
-### Full Rollback
+### Full Rollback (via Revert PR)
 ```bash
-# 1. Revert main branch to last known good commit
+# 1. Identify the last known good commit
 git log --oneline -10
-git checkout <good-commit>
-git push -f origin main  # force push if needed
-# 2. Both Render and Vercel will redeploy
-# 3. Verify health checks pass
+
+# 2. Create a revert commit (preferred over force-push)
+git revert <bad-commit-hash>..HEAD
+# Or revert a specific merge commit:
+git revert -m 1 <merge-commit-hash>
+
+# 3. Push the revert commit (triggers new deployment)
+git push origin main
+
+# 4. Both Render and Vercel will redeploy from the revert commit
+# 5. Verify health checks pass
 ```
+
+### Alternative: Provider-Supported Rollback
+- **Render**: Dashboard → Deploys → "Rollback" on previous successful deploy
+- **Vercel**: Dashboard → Deployments → "..." on previous deployment → "Promote to Production"
+- **Supabase**: Restore from daily backup (paid plans) or run `alembic downgrade`
 
 ## Monitoring & Alerts
 
