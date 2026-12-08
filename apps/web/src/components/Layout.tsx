@@ -1,4 +1,4 @@
-import { Outlet, NavLink, useNavigate } from 'react-router-dom'
+import { NavLink, useNavigate } from 'react-router-dom'
 import { Menu, LogOut, User, Shield, MapPin, HeartPulse, Settings } from 'lucide-react'
 import { useState, useEffect } from 'react'
 import { useAuthStore } from '@/features/auth/store'
@@ -13,7 +13,7 @@ interface LayoutProps {
     role: UserRole
     facility_id: string | null
   }
-  children?: React.ReactNode
+  children: React.ReactNode
 }
 
 const ROLE_NAV: Record<UserRole, { path: string; label: string; icon: React.ReactNode }[]> = {
@@ -31,7 +31,7 @@ const ROLE_NAV: Record<UserRole, { path: string; label: string; icon: React.Reac
   ],
 }
 
-export default function Layout({ user }: LayoutProps) {
+export default function Layout({ user, children }: LayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const navigate = useNavigate()
@@ -175,7 +175,7 @@ export default function Layout({ user }: LayoutProps) {
         {/* Content */}
         <main className="flex-1 p-4 lg:p-6 overflow-auto">
           {user.role === 'CREW' && <div className="mb-4" role="status" aria-live="polite" />}
-          <Outlet />
+          {children}
         </main>
       </div>
     </div>

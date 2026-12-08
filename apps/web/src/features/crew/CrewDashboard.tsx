@@ -16,6 +16,25 @@ export default function CrewDashboard() {
   const [showRankModal, setShowRankModal] = useState(false)
   const [showDestinationModal, setShowDestinationModal] = useState(false)
   const [showRequestModal, setShowRequestModal] = useState(false)
+  const [userCrewId, setUserCrewId] = useState<string | null>(null)
+  const [userCrewLabel, setUserCrewLabel] = useState<string | null>(null)
+
+  // Fetch current user's crew_id on mount
+  useEffect(() => {
+    const fetchUserCrew = async () => {
+      try {
+        const response = await api.getMe()
+        const userData = response.data || response
+        if (userData.crew_id) {
+          setUserCrewId(userData.crew_id)
+          setUserCrewLabel(`Crew ${userData.crew_id.slice(0, 8)}`)
+        }
+      } catch (err) {
+        console.warn('Failed to fetch user crew:', err)
+      }
+    }
+    fetchUserCrew()
+  }, [])
 
   // WebSocket connection for selected incident
   useEffect(() => {
@@ -199,6 +218,8 @@ export default function CrewDashboard() {
         onClose={() => setShowCreateModal(false)}
         onSubmit={createIncidentMutation.mutate}
         isLoading={createIncidentMutation.isPending}
+        userCrewId={userCrewId ?? undefined}
+        userCrewLabel={userCrewLabel ?? undefined}
       />
 
       {selectedIncident && (

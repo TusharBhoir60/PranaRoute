@@ -128,6 +128,9 @@ export class ApiClient {
       }
       if (this.accessToken) {
         config.headers['Authorization'] = `Bearer ${this.accessToken}`
+        console.debug('[API] Adding Authorization header:', this.accessToken.substring(0, 20) + '...')
+      } else {
+        console.debug('[API] No access token available for request to', config.url)
       }
       return config
     })
@@ -194,6 +197,34 @@ export class ApiClient {
 
   setCsrfToken(token: string) {
     this.csrfToken = token
+  }
+
+  /** Read CSRF token from cookie and set it on the client */
+  syncCsrfTokenFromCookie() {
+    if (typeof document !== 'undefined') {
+      const cookies = document.cookie.split(';')
+      for (const cookie of cookies) {
+        const [name, value] = cookie.trim().split('=')
+        if (name === 'pranaroute_csrf') {
+          this.csrfToken = value
+          break
+        }
+      }
+    }
+  }
+
+  /** Read access token from cookie (if stored there) */
+  syncAccessTokenFromCookie() {
+    if (typeof document !== 'undefined') {
+      const cookies = document.cookie.split(';')
+      for (const cookie of cookies) {
+        const [name, value] = cookie.trim().split('=')
+        if (name === 'pranaroute_session') {
+          this.accessToken = value
+          break
+        }
+      }
+    }
   }
 
   // ===== Preview mode fixture handlers (GET only) =====
@@ -266,6 +297,8 @@ export class ApiClient {
     if (data.access_token) {
       this.accessToken = data.access_token
     }
+    // Sync CSRF token from cookie after login
+    this.syncCsrfTokenFromCookie()
     return data
   }
 

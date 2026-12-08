@@ -96,8 +96,12 @@ class IncidentRepository(BaseRepository[Incident]):
 
     async def lock_incident(self, id: UUID) -> Incident | None:
         """Lock incident for update."""
+        from sqlalchemy.orm import selectinload
         result = await self.session.execute(
-            select(Incident).where(Incident.id == id).with_for_update()
+            select(Incident)
+            .where(Incident.id == id)
+            .options(selectinload(Incident.clinical_payload))
+            .with_for_update()
         )
         return result.scalar_one_or_none()
 

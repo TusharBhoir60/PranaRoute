@@ -64,7 +64,7 @@ async def create_incident(
 
     # Verify crew membership for crew users
     if current_user.role.value == "CREW":
-        from app.models.crew import CrewMember
+        from app.models.user import CrewMember
 
         result = await db.execute(
             select(CrewMember).where(
@@ -93,7 +93,7 @@ async def list_incidents(
 
     if current_user.role.value == "CREW":
         # Get crew membership
-        from app.models.crew import CrewMember
+        from app.models.user import CrewMember
 
         result = await db.execute(
             select(CrewMember).where(

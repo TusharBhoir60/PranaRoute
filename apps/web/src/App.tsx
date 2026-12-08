@@ -9,6 +9,7 @@ import HospitalDashboard from '@/features/hospital/HospitalDashboard'
 import AdminDashboard from '@/features/admin/AdminDashboard'
 import DemoBanner from '@/components/DemoBanner'
 import Layout from '@/components/Layout'
+import { ErrorBoundary } from '@/components/ErrorBoundary'
 
 function PrivateRoute({ children, allowedRoles }: { children: React.ReactNode; allowedRoles?: string[] }) {
   const { isAuthenticated, user, hasRole } = useAuthStore()
@@ -32,6 +33,8 @@ function App() {
     const checkAuth = async () => {
       if (isAuthenticated) return
       try {
+        // Sync CSRF token from cookie before making requests
+        api.syncCsrfTokenFromCookie()
         const response = await api.getMe()
         const user = (response as any).data?.user || (response as any).data
         if (user) {
@@ -47,47 +50,54 @@ function App() {
     checkAuth()
   }, [isAuthenticated, login])
 
+  // Sync CSRF token on every mount (in case it was set by a previous response)
+  useEffect(() => {
+    api.syncCsrfTokenFromCookie()
+  }, [])
+
   return (
     <div className="min-h-screen bg-gray-50">
       <DemoBanner />
       {isAuthenticated && user ? (
         <Layout user={user}>
-          <Routes>
-            <Route
-              path="/crew"
-              element={
-                <PrivateRoute allowedRoles={['CREW']}>
-                  <CrewDashboard />
-                </PrivateRoute>
-              }
-            />
-            <Route
-              path="/dispatch"
-              element={
-                <PrivateRoute allowedRoles={['DISPATCH']}>
-                  <DispatchDashboard />
-                </PrivateRoute>
-              }
-            />
-            <Route
-              path="/hospital"
-              element={
-                <PrivateRoute allowedRoles={['HOSPITAL']}>
-                  <HospitalDashboard />
-                </PrivateRoute>
-              }
-            />
-            <Route
-              path="/admin"
-              element={
-                <PrivateRoute allowedRoles={['ADMIN']}>
-                  <AdminDashboard />
-                </PrivateRoute>
-              }
-            />
-            <Route path="/unauthorized" element={<div className="p-8 text-center">Unauthorized</div>} />
-            <Route path="*" element={<Navigate to={getDefaultRoute(user.role)} replace />} />
-          </Routes>
+          <ErrorBoundary>
+            <Routes>
+              <Route
+                path="/crew"
+                element={
+                  <PrivateRoute allowedRoles={['CREW']}>
+                    <CrewDashboard />
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="/dispatch"
+                element={
+                  <PrivateRoute allowedRoles={['DISPATCH']}>
+                    <DispatchDashboard />
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="/hospital"
+                element={
+                  <PrivateRoute allowedRoles={['HOSPITAL']}>
+                    <HospitalDashboard />
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="/admin"
+                element={
+                  <PrivateRoute allowedRoles={['ADMIN']}>
+                    <AdminDashboard />
+                  </PrivateRoute>
+                }
+              />
+              <Route path="/unauthorized" element={<div className="p-8 text-center">Unauthorized</div>} />
+              <Route path="*" element={<Navigate to={getDefaultRoute(user.role)} replace />} />
+            </Routes>
+          </ErrorBoundary>
         </Layout>
       ) : (
         <LoginPage />

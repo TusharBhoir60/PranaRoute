@@ -22,7 +22,7 @@ services:
     image: redis:7-alpine
     container_name: pranaroute-redis
     ports:
-      - "6379:6379"
+      - "6380:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -48,10 +48,12 @@ services:
       ROUTING_PROVIDER: fixture
       POLICY_VERSION: "demo-v1"
       RULESET_VERSION: "suspected-stemi-demo-v1"
-      ALLOWED_ORIGINS: http://localhost:5173
+      ALLOWED_ORIGINS: "http://localhost:5173"
       SECRET_KEY: ${SECRET_KEY:-dev-secret-change-in-production}
     ports:
       - "8000:8000"
+    volumes:
+      - ./data:/data:ro
     depends_on:
       db:
         condition: service_healthy

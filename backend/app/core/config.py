@@ -50,11 +50,11 @@ class Settings(BaseSettings):
     # Redis (optional cache/pub-sub only; never a capacity authority)
     redis_url: str | None = Field(default=None, description="Redis connection URL")
 
-    # CORS
-    allowed_origins: list[str] = Field(
-        default=["http://localhost:5173"],
+    # CORS - stored as comma-separated string in env, parsed to list
+    allowed_origins_raw: str = Field(
+        default="http://localhost:5173",
         validation_alias=AliasChoices("allowed_origins"),
-        description="Allowed CORS origins",
+        description="Allowed CORS origins (comma-separated)",
     )
 
     # Coordination parameters
@@ -124,12 +124,17 @@ class Settings(BaseSettings):
             return v.lower() in ("true", "1", "yes", "on")
         return bool(v)
 
-    @field_validator("allowed_origins", mode="before")
+    @field_validator("allowed_origins_raw", mode="before")
     @classmethod
-    def parse_origins(cls, v):
+    def parse_origins_raw(cls, v):
         if isinstance(v, str):
-            return [o.strip() for o in v.split(",") if o.strip()]
-        return v
+            return v
+        return "http://localhost:5173"
+    
+    @property
+    def allowed_origins(self) -> list[str]:
+        """Parse comma-separated origins string to list."""
+        return [o.strip() for o in self.allowed_origins_raw.split(",") if o.strip()]
 
     @field_validator("app_env")
     @classmethod

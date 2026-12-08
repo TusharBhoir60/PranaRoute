@@ -7,6 +7,8 @@ interface CreateIncidentModalProps {
   onClose: () => void
   onSubmit: (data: IncidentCreate) => void
   isLoading: boolean
+  userCrewId?: string
+  userCrewLabel?: string
 }
 
 const PATHWAYS = [
@@ -21,9 +23,9 @@ const ACUITY_LEVELS = [
   { code: 'GREEN', label: 'Green - Non-urgent', description: 'Minor injury/illness' },
 ]
 
-export default function CreateIncidentModal({ isOpen, onClose, onSubmit, isLoading }: CreateIncidentModalProps) {
+export default function CreateIncidentModal({ isOpen, onClose, onSubmit, isLoading, userCrewId, userCrewLabel }: CreateIncidentModalProps) {
   const [formData, setFormData] = useState<IncidentCreate>({
-    crew_id: '',
+    crew_id: userCrewId || '',
     location_ref: '',
     pathway_code: 'STEMI_SUSPECTED',
     acuity_code: 'RED',
@@ -79,6 +81,9 @@ export default function CreateIncidentModal({ isOpen, onClose, onSubmit, isLoadi
               disabled={isLoading}
             >
               <option value="">Select crew</option>
+              {userCrewId && userCrewLabel && (
+                <option value={userCrewId}>{userCrewLabel}</option>
+              )}
               <option value="crew1-uuid-placeholder">Ambulance 101</option>
               <option value="crew2-uuid-placeholder">Ambulance 102</option>
             </select>

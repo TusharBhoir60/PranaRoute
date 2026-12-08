@@ -66,9 +66,24 @@ async def get_me(
     user = await user_repo.get(user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    
+    # Get crew membership for crew users
+    crew_id = None
+    if user.role.value == "CREW":
+        from app.models.user import CrewMember
+        from sqlalchemy import select
+        result = await db.execute(
+            select(CrewMember.crew_id).where(
+                CrewMember.user_id == user_id,
+                CrewMember.active.is_(True)
+            )
+        )
+        crew_id = result.scalar_one_or_none()
+    
     return {
         "id": str(user.id),
         "login": user.login,
         "role": user.role.value,
         "facility_id": str(user.facility_id) if user.facility_id else None,
+        "crew_id": str(crew_id) if crew_id else None,
     }

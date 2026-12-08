@@ -73,6 +73,19 @@ def create_app() -> FastAPI:
         response.headers["X-Correlation-ID"] = correlation_id
         return response
 
+    # Debug middleware to log Authorization header
+    @app.middleware("http")
+    async def log_auth_header(request: Request, call_next):
+        auth_header = request.headers.get("Authorization", "MISSING")
+        if auth_header != "MISSING":
+            # Log first 20 chars of token for debugging
+            token_preview = auth_header[:20] + "..." if len(auth_header) > 20 else auth_header
+            print(f"[AUTH DEBUG] {request.method} {request.url.path} - Auth: {token_preview}")
+        else:
+            print(f"[AUTH DEBUG] {request.method} {request.url.path} - NO AUTH HEADER")
+        response = await call_next(request)
+        return response
+
     # Health check
     @app.get("/health")
     async def health_check():
