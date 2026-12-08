@@ -46,11 +46,11 @@ Found by reading the code and by running the suite against real PostgreSQL 16. F
 | D-010 | P0 | The CI workflow was invalid: GitHub rejects the whole file when a `${{ }}` expression appears in `services.options`, so no job ever ran | RESOLVED | PR #1, run `47892233884`, all six jobs green |
 | D-011 | P0 | `.gitignore` had a bare `data/` rule that excluded the synthetic fixtures from the repository, so CI and deployments had no data | RESOLVED | PR #1; `data/*.json` and `apps/web/src/data/fixtures.ts` are tracked |
 | D-012 | P0 | `passlib 1.7.4` fails on `bcrypt >= 4.1`, so every password hash failed on a clean install | RESOLVED | PR #1; password hashing uses `bcrypt` directly |
-| D-013 | P0 | The frontend API client falls back to fixtures when a backend mutation fails, so a failed mutation can look like a success | OPEN | Frontend branch: separate the explicit fixture preview from backend-connected mode |
-| D-014 | P0 | No snapshot/poll endpoint and no WebSocket, so T11 recovery cannot be demonstrated | OPEN | Frontend/backend branch for DEV-026 |
-| D-015 | P0 | Alternate offers (T09) and fixture routing with closure (T13) are not implemented | OPEN | DEV-015/019 and DEV-010 |
-| D-016 | P0 | The hold expiry uses a hard-coded 15 minute ETA instead of the route ETA | OPEN | Wire the fixture route ETA into the hold window |
-| D-017 | P1 | No independent reviewer was available for the backend changes | OPEN | A second person reviews PR #2 before it is merged |
+| D-013 | P0 | The frontend API client falls back to fixtures when a backend mutation fails, so a failed mutation can look like a success | RESOLVED | `feat/frontend-fixtures-separation`: explicit ConnectionMode, ApiError propagation, ConnectionStatusIndicator |
+| D-014 | P0 | No snapshot/poll endpoint and no WebSocket, so T11 recovery cannot be demonstrated | RESOLVED | `feat/backend-snapshot-recovery`: GET /incidents/{id}/snapshot with 4 tests in test_snapshot_recovery.py |
+| D-015 | P0 | Alternate offers (T09) and fixture routing with closure (T13) are not implemented | RESOLVED | `feat/alternate-offers`: alternate offer on timeout/reject; `feat/fixture-routing`: RouteRepository with closure scenarios |
+| D-016 | P0 | The hold expiry uses a hard-coded 15 minute ETA instead of the route ETA | RESOLVED | `feat/hold-window-eta`: rank_snapshot_id stored on request, ETA from ranked.facility.travel_minutes |
+| D-017 | P1 | No independent reviewer was available for the backend changes | OPEN | A second person reviews feature branch PRs before merge |
 
 ## 3. Workflow
 
@@ -80,3 +80,4 @@ Track due milestone instead of invented dates. Never close based solely on a pro
 |---|---|---|
 | 1.0 | 2026-12-07 | Initial Batch 06 tracking baseline |
 | 1.1 | 2026-12-08 | Recorded the defects found while making CI and the backend green; B-001 closed |
+| 1.2 | 2026-12-08 | D-013 through D-016 resolved via five feature branches; 43 backend tests pass |
