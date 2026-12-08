@@ -130,7 +130,7 @@ class Settings(BaseSettings):
         if isinstance(v, str):
             return v
         return "http://localhost:5173"
-    
+
     @property
     def allowed_origins(self) -> list[str]:
         """Parse comma-separated origins string to list."""
