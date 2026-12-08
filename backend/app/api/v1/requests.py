@@ -13,6 +13,8 @@ from app.models.user import User
 from app.repositories.base import BaseRepository
 from app.schemas.request import (
     AlternateOfferAcceptRequest,
+    AlternateOfferHospitalAcceptRequest,
+    AlternateOfferHospitalRejectRequest,
     RequestAcceptRequest,
     RequestCreate,
     RequestRejectRequest,
@@ -122,3 +124,51 @@ async def accept_alternate_offer(
     service = CoordinationService(db)
     response = await service.accept_alternate_offer(request_id, data, current_user, idempotency_key)
     return response
+
+
+@router.post("/requests/{request_id}/accept-alternate-hospital", response_model=RequestResponse)
+async def hospital_accept_alternate_offer(
+    request_id: UUID,
+    data: AlternateOfferHospitalAcceptRequest,
+    request: Request,
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Hospital accepts alternate offer.
+
+    Converts the alternate offer to a selected request (ACCEPTED_HELD).
+    The crew must still confirm the destination change.
+    Only the hospital at the alternate facility can accept.
+    """
+    check_permission(current_user, "request:accept")
+    await require_object_permission(db, current_user, "request:accept", "request", request_id)
+
+    service = CoordinationService(db)
+    req = await service.hospital_accept_alternate_offer(
+        request_id, data, current_user, idempotency_key
+    )
+    return RequestResponse.model_validate(req)
+
+
+@router.post("/requests/{request_id}/reject-alternate-hospital", response_model=RequestResponse)
+async def hospital_reject_alternate_offer(
+    request_id: UUID,
+    data: AlternateOfferHospitalRejectRequest,
+    request: Request,
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Hospital rejects alternate offer.
+
+    Only the hospital at the alternate facility can reject.
+    """
+    check_permission(current_user, "request:reject")
+    await require_object_permission(db, current_user, "request:reject", "request", request_id)
+
+    service = CoordinationService(db)
+    req = await service.hospital_reject_alternate_offer(
+        request_id, data, current_user, idempotency_key
+    )
+    return RequestResponse.model_validate(req)
