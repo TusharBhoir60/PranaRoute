@@ -135,11 +135,14 @@ async def _setup(test_engine: AsyncEngine) -> dict:
         }
 
 
-async def _login(client, login: str) -> str:
-    """Log in and return the access token."""
+async def _login(client, login: str) -> tuple[str, str]:
+    """Log in and return the access token and CSRF token."""
     response = await client.post("/api/v1/auth/login", json={"login": login, "password": "demo123"})
     assert response.status_code == 200, response.text
-    return response.json()["access_token"]
+    access_token = response.json()["access_token"]
+    # Extract CSRF token from cookie
+    csrf_token = response.cookies.get("pranaroute_csrf")
+    return access_token, csrf_token
 
 
 @pytest.mark.asyncio
@@ -147,7 +150,7 @@ async def test_hospital_cannot_accept_another_facility_request(client, test_engi
     """Hospital B cannot accept a request that belongs to hospital A."""
     setup = await _setup(test_engine)
 
-    token_b = await _login(client, setup["login_b"])
+    token_b, csrf_b = await _login(client, setup["login_b"])
     response = await client.post(
         f"/api/v1/incidents/requests/{setup['request_id']}/accept",
         json={
@@ -157,6 +160,7 @@ async def test_hospital_cannot_accept_another_facility_request(client, test_engi
         headers={
             "Authorization": f"Bearer {token_b}",
             "Idempotency-Key": f"accept-{uuid4()}",
+            "X-CSRF-Token": csrf_b,
         },
     )
 
@@ -168,7 +172,7 @@ async def test_hospital_can_accept_own_request(client, test_engine):
     """Hospital A can accept the request for its own facility."""
     setup = await _setup(test_engine)
 
-    token_a = await _login(client, setup["login_a"])
+    token_a, csrf_a = await _login(client, setup["login_a"])
     response = await client.post(
         f"/api/v1/incidents/requests/{setup['request_id']}/accept",
         json={
@@ -178,6 +182,7 @@ async def test_hospital_can_accept_own_request(client, test_engine):
         headers={
             "Authorization": f"Bearer {token_a}",
             "Idempotency-Key": f"accept-{uuid4()}",
+            "X-CSRF-Token": csrf_a,
         },
     )
 

@@ -1,11 +1,12 @@
 """Authentication and authorization utilities."""
 
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
 import bcrypt
-from fastapi import HTTPException, Request, status
+from fastapi import HTTPException, Request, Response, status
 from fastapi.security import HTTPBearer
 from jose import JWTError, jwt
 
@@ -23,6 +24,10 @@ BCRYPT_ROUNDS = 12
 # JWT settings
 ALGORITHM = "HS256"
 TOKEN_TYPE_ACCESS = "access"
+
+# CSRF settings
+CSRF_TOKEN_LENGTH = 32
+CSRF_COOKIE_NAME = "pranaroute_csrf"
 
 # Security scheme for Swagger
 security = HTTPBearer(auto_error=False)
@@ -246,3 +251,57 @@ def require_permission(permission: str):
         return user_id
 
     return checker
+
+
+def generate_csrf_token() -> str:
+    """Generate a secure CSRF token."""
+    return secrets.token_urlsafe(CSRF_TOKEN_LENGTH)
+
+
+def set_csrf_cookie(response: Response, token: str, secure: bool = False) -> None:
+    """Set CSRF token cookie (accessible to JavaScript for double-submit pattern)."""
+    response.set_cookie(
+        key=CSRF_COOKIE_NAME,
+        value=token,
+        httponly=False,  # JavaScript needs to read this for double-submit
+        secure=secure,
+        samesite="lax",
+        max_age=28800,
+        path="/",
+    )
+
+
+def clear_csrf_cookie(response: Response) -> None:
+    """Clear CSRF token cookie."""
+    response.delete_cookie(CSRF_COOKIE_NAME, path="/")
+
+
+def validate_csrf_token(request: Request) -> bool:
+    """Validate CSRF token from cookie and header (double-submit pattern).
+
+    Returns True if valid, False otherwise.
+    """
+    # Get token from cookie
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    if not cookie_token:
+        return False
+
+    # Get token from header
+    header_token = request.headers.get("X-CSRF-Token")
+    if not header_token:
+        return False
+
+    # Compare tokens (constant-time comparison not strictly needed for CSRF but good practice)
+    return secrets.compare_digest(cookie_token, header_token)
+
+
+def require_csrf_token(request: Request) -> None:
+    """Dependency that validates CSRF token for state-changing requests.
+
+    Raises HTTPException 403 if CSRF token is missing or invalid.
+    """
+    if not validate_csrf_token(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid or missing CSRF token",
+        )

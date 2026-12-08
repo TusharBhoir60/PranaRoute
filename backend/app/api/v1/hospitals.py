@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.v1.guards import require_object_permission
+from app.api.v1.guards import require_csrf_protection, require_object_permission
 from app.core.auth import get_current_user_id
 from app.core.database import get_db
 from app.core.errors import ForbiddenError
@@ -155,6 +155,7 @@ async def submit_readiness(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(require_csrf_protection),
 ):
     """Submit readiness report (hospital staff)."""
     check_permission(current_user, "hospital:readiness")

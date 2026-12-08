@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.guards import require_object_permission
+from app.api.v1.guards import require_csrf_protection, require_object_permission
 from app.core.auth import get_current_user_id
 from app.core.database import get_db
 from app.core.errors import ForbiddenError
@@ -56,6 +56,7 @@ async def create_request(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(require_csrf_protection),
 ):
     """Create a hospital request for an incident."""
     check_permission(current_user, "incident:request")
@@ -74,6 +75,7 @@ async def accept_request(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(require_csrf_protection),
 ):
     """Accept request (hospital)."""
     check_permission(current_user, "request:accept")
@@ -92,6 +94,7 @@ async def reject_request(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(require_csrf_protection),
 ):
     """Reject request (hospital)."""
     check_permission(current_user, "request:reject")
@@ -110,6 +113,7 @@ async def accept_alternate_offer(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(require_csrf_protection),
 ):
     """Accept alternate offer (crew).
 
@@ -134,6 +138,7 @@ async def hospital_accept_alternate_offer(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(require_csrf_protection),
 ):
     """Hospital accepts alternate offer.
 
@@ -159,6 +164,7 @@ async def hospital_reject_alternate_offer(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(require_csrf_protection),
 ):
     """Hospital rejects alternate offer.
 
