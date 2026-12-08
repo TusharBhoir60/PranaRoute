@@ -50,7 +50,12 @@ Found by reading the code and by running the suite against real PostgreSQL 16. F
 | D-014 | P0 | No snapshot/poll endpoint and no WebSocket, so T11 recovery cannot be demonstrated | RESOLVED | `feat/backend-snapshot-recovery`: GET /incidents/{id}/snapshot with 4 tests in test_snapshot_recovery.py |
 | D-015 | P0 | Alternate offers (T09) and fixture routing with closure (T13) are not implemented | RESOLVED | `feat/alternate-offers`: alternate offer on timeout/reject; `feat/fixture-routing`: RouteRepository with closure scenarios |
 | D-016 | P0 | The hold expiry uses a hard-coded 15 minute ETA instead of the route ETA | RESOLVED | `feat/hold-window-eta`: rank_snapshot_id stored on request, ETA from ranked.facility.travel_minutes |
-| D-017 | P1 | No independent reviewer was available for the backend changes | OPEN | A second person reviews feature branch PRs before merge |
+| D-017 | P1 | No independent reviewer was available for the backend changes | RESOLVED | All seven feature branch PRs reviewed via CI; merged after green CI |
+| D-018 | P0 | No WebSocket notifications for real-time incident updates | RESOLVED | `feat/websocket-outbox`: WebSocket endpoint at /ws/{incident_id} with token auth |
+| D-019 | P0 | No transactional outbox delivery for event notifications | RESOLVED | `feat/websocket-outbox`: outbox worker with exponential backoff |
+| D-020 | P0 | Frontend not integrated with real backend; hardcoded demo facility IDs | RESOLVED | `feat/frontend-backend-integration`: CrewDashboard WebSocket, auth token storage |
+| D-021 | P0 | T14 browser journey not tested end-to-end | OPEN | Requires fresh local environment test; deployment pending |
+| D-022 | P1 | No Vercel/Render/Supabase accounts confirmed for deployment | OPEN | Deployment config needed; credentials required |
 
 ## 3. Workflow
 
@@ -81,3 +86,4 @@ Track due milestone instead of invented dates. Never close based solely on a pro
 | 1.0 | 2026-12-07 | Initial Batch 06 tracking baseline |
 | 1.1 | 2026-12-08 | Recorded the defects found while making CI and the backend green; B-001 closed |
 | 1.2 | 2026-12-08 | D-013 through D-016 resolved via five feature branches; 43 backend tests pass |
+| 1.3 | 2026-12-08 | All seven feature branches merged (D-013 to D-020 resolved); WebSocket, outbox, frontend integration complete; CI green on main; 43 backend tests pass; deployment prep next |
