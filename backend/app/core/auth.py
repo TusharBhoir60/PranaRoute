@@ -104,6 +104,18 @@ def get_current_user_id_optional(request: Request) -> UUID | None:
         return None
 
 
+def get_current_user_id_from_token(token: str) -> UUID:
+    """Extract user ID from a JWT token string (for WebSocket auth)."""
+    payload = decode_token(token)
+    if payload and "sub" in payload:
+        return UUID(payload["sub"])
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid token",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
 # Role constants
 class Role:
     CREW = "CREW"

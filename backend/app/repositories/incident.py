@@ -141,6 +141,7 @@ class IncidentRepository(BaseRepository[Incident]):
 
         The incident row is locked while the sequence number is taken, so two
         writers never produce a gap or a duplicate sequence number.
+        Also creates an outbox entry for notification delivery.
         """
         incident = await self.lock_incident(incident_id)
 
@@ -164,4 +165,19 @@ class IncidentRepository(BaseRepository[Incident]):
         )
         self.session.add(event)
         await self.session.flush()
+
+        # Create outbox entry for notification delivery
+        from datetime import datetime, timezone
+
+        from app.models.events import Outbox
+
+        outbox = Outbox(
+            incident_id=incident_id,
+            sequence=sequence,
+            attempts=0,
+            next_attempt_at=datetime.now(timezone.utc),
+        )
+        self.session.add(outbox)
+        await self.session.flush()
+
         return event
