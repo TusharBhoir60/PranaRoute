@@ -1,0 +1,52 @@
+# Render Blueprint for PranaRoute API
+# Deploy with: render blueprint apply
+
+services:
+  - type: web
+    name: pranaroute-api
+    runtime: python
+    plan: free
+    buildCommand: |
+      pip install -r requirements.txt
+      alembic upgrade head
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DEMO_MODE
+        value: "true"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: pranaroute-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: SESSION_COOKIE_NAME
+        value: pranaroute_session
+      - key: SESSION_MAX_AGE_SECONDS
+        value: "28800"
+      - key: ALLOWED_ORIGINS
+        value: "https://pranaroute.vercel.app"
+      - key: REQUEST_TIMEOUT_SECONDS
+        value: "60"
+      - key: HOLD_INITIAL_MIN_SECONDS
+        value: "120"
+      - key: HOLD_ETA_BUFFER_SECONDS
+        value: "300"
+      - key: HOLD_MAX_SECONDS
+        value: "3600"
+    autoDeploy: true
+
+  - type: pserv
+    name: pranaroute-db
+    plan: free
+    postgresMajorVersion: 16
+    databaseName: pranaroute
+    user: pranaroute
+    ipAllowList: []
+
+databases:
+  - name: pranaroute-db
+    databaseName: pranaroute
+    user: pranaroute
