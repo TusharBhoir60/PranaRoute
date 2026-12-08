@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.guards import require_object_permission
+from app.api.v1.guards import require_csrf_protection, require_object_permission
 from app.core.auth import get_current_user_id
 from app.core.database import get_db
 from app.core.errors import ForbiddenError
@@ -57,6 +57,7 @@ async def create_incident(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(require_csrf_protection),
 ):
     """Create a new incident."""
     check_permission(current_user, "incident:create")
@@ -187,6 +188,7 @@ async def confirm_intake(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(require_csrf_protection),
 ):
     """Confirm clinician-entered intake."""
     check_permission(current_user, "incident:update")
@@ -205,6 +207,7 @@ async def mark_en_route(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(require_csrf_protection),
 ):
     """Mark incident as en route."""
     check_permission(current_user, "incident:update")
@@ -223,6 +226,7 @@ async def confirm_destination(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(require_csrf_protection),
 ):
     """Confirm destination (selected or alternate offer conversion)."""
     check_permission(current_user, "incident:destination")
@@ -243,6 +247,7 @@ async def submit_vitals(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(require_csrf_protection),
 ):
     """Submit vitals sample."""
     check_permission(current_user, "incident:vitals")
@@ -261,6 +266,7 @@ async def mark_arrived(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(require_csrf_protection),
 ):
     """Mark incident as arrived."""
     check_permission(current_user, "incident:arrive")
@@ -279,6 +285,7 @@ async def handover(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(require_csrf_protection),
 ):
     """Hospital handover acknowledgement."""
     check_permission(current_user, "incident:handover")
@@ -297,6 +304,7 @@ async def cancel_incident(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(require_csrf_protection),
 ):
     """Cancel incident."""
     check_permission(current_user, "incident:cancel")

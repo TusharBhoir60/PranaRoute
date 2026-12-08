@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.guards import require_csrf_protection
 from app.core.auth import get_current_user_id
 from app.core.database import get_db
 from app.core.errors import ForbiddenError
@@ -41,6 +42,7 @@ async def reset_simulation(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(require_csrf_protection),
 ):
     """Reset simulation state (admin only)."""
     check_permission(current_user, "admin:reset")
@@ -65,6 +67,7 @@ async def run_simulation(
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(require_csrf_protection),
 ):
     """Run simulation (P1)."""
     check_permission(current_user, "admin:simulation")

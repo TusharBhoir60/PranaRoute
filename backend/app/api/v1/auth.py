@@ -3,7 +3,13 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import get_current_user_id
+from app.api.v1.guards import require_csrf_protection
+from app.core.auth import (
+    clear_csrf_cookie,
+    generate_csrf_token,
+    get_current_user_id,
+    set_csrf_cookie,
+)
 from app.core.database import get_db
 from app.models.user import User
 from app.repositories.base import BaseRepository
@@ -23,7 +29,7 @@ async def login(
     auth_service = AuthService(db)
     login_response = await auth_service.login(request)
 
-    # Set HttpOnly cookie
+    # Set HttpOnly session cookie
     response.set_cookie(
         key="pranaroute_session",
         value=login_response.access_token,
@@ -34,25 +40,18 @@ async def login(
         path="/",
     )
 
-    # Set CSRF cookie
-    response.set_cookie(
-        key="pranaroute_csrf",
-        value="csrf-token-placeholder",  # In reality, generate proper CSRF token
-        httponly=False,  # JavaScript needs to read this
-        secure=False,
-        samesite="lax",
-        max_age=28800,
-        path="/",
-    )
+    # Set CSRF cookie with generated token
+    csrf_token = generate_csrf_token()
+    set_csrf_cookie(response, csrf_token)
 
     return login_response
 
 
 @router.post("/logout")
-async def logout(response: Response):
+async def logout(response: Response, _csrf: None = Depends(require_csrf_protection)):
     """Logout and clear cookies."""
     response.delete_cookie("pranaroute_session", path="/")
-    response.delete_cookie("pranaroute_csrf", path="/")
+    clear_csrf_cookie(response)
     return {"message": "Logged out"}
 
 
