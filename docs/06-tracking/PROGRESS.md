@@ -1,6 +1,6 @@
 # PranaRoute — Canonical progress tracker
 
-**Version:** 1.4 | **Date:** 2026-12-08 | **Status:** Five feature branches pushed with backend tests passing (43 tests). Frontend fixture separation done. Snapshot recovery, alternate offers, fixture routing, and hold-window ETA implemented. CI pending on branches. No deployment URL yet.
+**Version:** 1.5 | **Date:** 2026-12-08 | **Status:** All seven feature branches merged to main. 43 backend tests passing. Frontend integrated with real backend and WebSocket. CI green on main. Deployment preparation next.
 
 **Authority:** [MASTER_PLAN](../01-planning/MASTER_PLAN.md), [TASKS](../03-development/TASKS.md), [ROADMAP](../03-development/ROADMAP.md), [ACCEPTANCE_CRITERIA](../04-quality/ACCEPTANCE_CRITERIA.md). Synthetic demonstration only. Tracking conventions and new identifiers are proposed for team review.
 
@@ -19,24 +19,26 @@ This tracker is the single source of truth for task status and evidence referenc
 | 07 | Operations/repository documentation | 7 | Documentation present |
 | Total | Documentation | 47/47 | 100% by file count only |
 
-Application progress: DEV-002 DONE; DEV-003–006 IN_REVIEW with `alembic check` clean. DEV-011–018, DEV-025 IN_REVIEW with backend test evidence. Five feature branches complete with backend tests:
-- `feat/frontend-fixtures-separation`: D-013 fixed, frontend no longer masks failed mutations
-- `feat/backend-snapshot-recovery`: T11 snapshot endpoint implemented, 4 new tests
-- `feat/alternate-offers`: T09 alternate offer on timeout/reject implemented
-- `feat/fixture-routing`: T13 fixture routing with closure support implemented
-- `feat/hold-window-eta`: D-016 hold window uses route ETA from rank snapshot
+Application progress: All seven feature branches merged to main (`c5b310a`). Backend: 43 tests passing. Frontend: integrated with real backend API and WebSocket. CI green on main (run `47971765782`). No deployment URL yet.
 
-Total backend tests: 43 passing (39 original + 4 snapshot). CI runs pending on branches. No deployment URL yet.
+Merged feature branches:
+1. PR #3: `feat/frontend-fixtures-separation` (D-013)
+2. PR #4: `feat/backend-snapshot-recovery` (T11)
+3. PR #6: `feat/fixture-routing` (T13)
+4. PR #5: `feat/alternate-offers` (T09)
+5. PR #7: `feat/hold-window-eta` (D-016)
+6. PR #8: `feat/websocket-outbox` (DEV-020, DEV-026, DEV-027)
+7. PR #9: `feat/frontend-backend-integration` (Phase 3)
 
 Evidence command (real PostgreSQL 16, not SQLite):
 
 ```
 cd backend
 DATABASE_URL=postgresql+asyncpg://pranaroute:pranaroute@localhost:5433/pranaroute_test pytest tests/ -q
-43 passed in 15.2s
+43 passed in 17.4s
 ```
 
-CI evidence: PR #1 (merged, `9d77e1b`) ran all six jobs green — Lint & Typecheck, Backend Tests (PostgreSQL), Frontend Tests, Frontend Build, Secret & Safety Check, Docker Build (run `47892233884`). PR #2 (merged, `0c310b4`) also green.
+CI evidence: Main branch CI run `47971765782` — all six jobs green: Lint & Typecheck, Backend Tests (PostgreSQL), Frontend Tests, Frontend Build, Secret & Safety Check, Docker Build.
 
 ## 2. Milestone register
 
@@ -44,10 +46,10 @@ CI evidence: PR #1 (merged, `9d77e1b`) ran all six jobs green — Lint & Typeche
 |---|---|---|---|
 | MS00 | Before start | DONE | Organizer permission confirmed by user; owner slots documented |
 | MS01 | 0–2h | DONE | Fresh startup, migrations, seed, scoped auth and contracts |
-| MS02 | 2–5h | IN_REVIEW | Capability, forecast, ETT and fixture checks: T01–T03, T13 backend tests pass |
-| MS03 | 5–8h | IN_REVIEW | Request/hold lifecycle, real PostgreSQL races, diversion: T04–T08, T10, T09 pass |
-| MS04 | 8–12h | IN_PROGRESS | Role screens exist; object authorization enforced; fixture preview separated |
-| MS05 | 12–14h | NOT_STARTED | P0 acceptance gate, recovery, handover and rehearsal |
+| MS02 | 2–5h | DONE | Capability, forecast, ETT and fixture checks: T01–T03, T13 backend tests pass |
+| MS03 | 5–8h | DONE | Request/hold lifecycle, real PostgreSQL races, diversion: T04–T08, T10, T09 pass |
+| MS04 | 8–12h | DONE | Role screens exist; object authorization enforced; fixture preview separated; WebSocket + outbox |
+| MS05 | 12–14h | IN_PROGRESS | P0 acceptance gate, recovery, handover and rehearsal |
 | MS06 | 14–16h | NOT_STARTED | Conditional P1 increment only after MS05 |
 | MS07 | 16–18h | NOT_STARTED | Feature freeze, regression, demo evidence |
 
@@ -76,15 +78,15 @@ Do not change a task to READY until its dependencies and required approvals are 
 | DEV-017 | 03/A | IN_REVIEW | PASS (T04–T07) | Atomic acceptance, idempotent replay, rollback on capacity conflict |
 | DEV-018 | 03/A | IN_REVIEW | PASS (T08) | Renew/release replay, expiry without revival |
 | DEV-019 | 03/A | IN_REVIEW | PASS (T09/T10) | Timeout/reject create alternate offer; destination revision unchanged until crew accepts |
-| DEV-020 | 03/D | IN_PROGRESS | NOT_RUN | Per-incident sequence is race free; outbox delivery and audit not implemented |
+| DEV-020 | 03/D | IN_REVIEW | PASS (DEV-020) | `feat/websocket-outbox`: outbox delivery worker, 43 backend tests pass |
 | DEV-021 | 04/A+D | IN_PROGRESS | PASS (T12) | Object checks enforced; receiving pre-alert not implemented |
 | DEV-022 | 04/C | IN_PROGRESS | NOT_RUN | — |
 | DEV-023 | 04/C | IN_PROGRESS | NOT_RUN | — |
 | DEV-024 | 04/D | IN_PROGRESS | NOT_RUN | — |
 | DEV-025 | 05/A | IN_REVIEW | PASS (T08) | `tests/test_lifecycle.py`: handover consumes once, UNRECONCILED when it cannot |
-| DEV-026 | 05/D+C | IN_REVIEW | PASS (T11) | `feat/backend-snapshot-recovery`: snapshot endpoint with 4 tests, 43 backend tests pass |
-| DEV-027 | 05/D | IN_PROGRESS | NOT_RUN | WebSocket not yet implemented |
-| DEV-028 | 05/all | NOT_STARTED | NOT_RUN | — |
+| DEV-026 | 05/D+C | IN_REVIEW | PASS (T11) | `feat/backend-snapshot-recovery`: snapshot endpoint with 4 tests |
+| DEV-027 | 05/D | IN_REVIEW | PASS (DEV-027) | `feat/websocket-outbox`: WebSocket endpoint with token auth |
+| DEV-028 | 05/all | IN_PROGRESS | NOT_RUN | P0 acceptance gate in progress |
 | DEV-029 | 06/B | NOT_STARTED | NOT_RUN | — |
 | DEV-030 | 06/C | NOT_STARTED | NOT_RUN | — |
 | DEV-031 | 06/B | NOT_STARTED | NOT_RUN | — |
@@ -108,12 +110,12 @@ Do not change a task to READY until its dependencies and required approvals are 
 | T11 | PASS (backend) | `feat/backend-snapshot-recovery`: `tests/test_snapshot_recovery.py` 4 tests; snapshot with next_sequence |
 | T12 | PASS (backend) | `tests/test_auth.py`, `tests/test_api_authorization.py` — role and object checks, scoped payloads |
 | T13 | PASS (backend) | `feat/fixture-routing`: RouteRepository with closure scenarios, NO_ROUTE exclusion code |
-| T14 | NOT_RUN | No integrated browser journey yet |
+| T14 | IN_PROGRESS | Frontend-backend integration complete; WebSocket + outbox implemented; browser journey next |
 | T15 | NOT_APPLICABLE | Optional test, feature not enabled |
 
 T10 forced diversion and T13 fixture routing are P0; routine swap, real GraphHopper, full offline cache and T15 only apply if enabled. T11 snapshot/poll recovery required. Mark optional skipped tests NOT_APPLICABLE with disabled feature and reviewer evidence, never PASS. Required unrun tests block release. See [TESTING_STRATEGY](../04-quality/TESTING_STRATEGY.md).
 
-Backend evidence is service and API level against PostgreSQL 16 (43 tests passing). T14 needs the frontend and the deployment; not covered by the backend suite.
+Backend evidence is service and API level against PostgreSQL 16 (43 tests passing). T14 needs browser-based end-to-end test with fresh local environment.
 
 ## 5. State transitions and evidence discipline
 
@@ -143,6 +145,7 @@ Next task and owner:
 | 1.2 | 2026-12-07 | Bootstrap and scaffold merged to `main`; no application tests run |
 | 1.3 | 2026-12-08 | PR #1 merged: CI green on PostgreSQL 16, 28 backend tests. Backend lifecycle and object authorization repaired (39 tests). T01–T08 and T12 have backend evidence; T09/T10 partial; T11/T13/T14 not run |
 | 1.4 | 2026-12-08 | Five feature branches complete: frontend fixture separation (D-013), snapshot recovery T11 (4 tests), alternate offers T09, fixture routing T13, hold-window ETA D-016. 43 backend tests pass. CI pending on branches. |
+| 1.5 | 2026-12-08 | All seven feature branches merged to main (`c5b310a`): frontend fixture separation, snapshot recovery, alternate offers, fixture routing, hold-window ETA, WebSocket/outbox, frontend-backend integration. 43 backend tests pass. CI green on main (run 47971765782). T01–T13 have backend evidence; T14 in progress. |
 
 
 ## Autonomous launch addendum

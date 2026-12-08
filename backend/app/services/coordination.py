@@ -29,6 +29,8 @@ from app.repositories.incident import IncidentRepository
 from app.schemas.hold import HoldReleaseRequest, HoldRenewRequest
 from app.schemas.request import (
     AlternateOfferAcceptRequest,
+    AlternateOfferHospitalAcceptRequest,
+    AlternateOfferHospitalRejectRequest,
     RequestAcceptRequest,
     RequestCreate,
     RequestRejectRequest,
@@ -633,8 +635,17 @@ class CoordinationService:
             await self.session.commit()
             raise CapacityConflictError()
 
-        # Calculate hold expiry
-        eta_minutes = 15  # Would come from route
+        # Calculate hold expiry using route ETA from rank snapshot
+        from app.models.incident import RankSnapshot
+
+        rank_snapshot = await self.session.get(RankSnapshot, request.rank_snapshot_id)
+        eta_minutes = 15  # Default fallback
+        if rank_snapshot:
+            for r in rank_snapshot.ranked:
+                if r["facility_id"] == str(request.facility_id):
+                    eta_minutes = r.get("travel_minutes", 15)
+                    break
+
         hold_min_seconds = max(
             settings.hold_initial_min_seconds,
             eta_minutes * 60 + settings.hold_eta_buffer_seconds,
@@ -717,6 +728,187 @@ class CoordinationService:
 
         await self.session.commit()
         return response
+
+    async def hospital_accept_alternate_offer(
+        self,
+        request_id: UUID,
+        data: AlternateOfferHospitalAcceptRequest,
+        actor: User,
+        idempotency_key: str,
+    ) -> Request:
+        """Hospital accepts an alternate offer.
+
+        This converts the alternate offer to a selected request, but does NOT
+        create a hold yet. The crew must still confirm the destination change.
+        The hold will be created when the crew confirms the destination.
+        """
+        request_hash = self._hash_request(data)
+        existing = await self.coord_repo.check_idempotency(
+            actor_id=actor.id,
+            operation="hospital_accept_alternate_offer",
+            target_key=str(request_id),
+            key=idempotency_key,
+            request_hash=request_hash,
+        )
+        if existing:
+            req = await self.coord_repo.get_request(UUID(existing["request_id"]))
+            if req:
+                return req
+
+        # Lock order: incident -> request
+        request = await self.coord_repo.get_request(request_id)
+        if not request:
+            raise NotFoundError("Request not found")
+
+        if request.kind != RequestKind.ALTERNATE:
+            raise InvalidTransitionError("Not an alternate offer")
+
+        if request.state != RequestState.ACCEPTED_OFFER:
+            raise InvalidTransitionError("Offer not in accepted state")
+
+        incident = await self.incident_repo.lock_incident(request.incident_id)
+        if not incident:
+            raise NotFoundError("Incident not found")
+
+        request = await self.coord_repo.lock_request(request_id)
+        if not request:
+            raise NotFoundError("Request not found")
+
+        if request.version != data.expected_request_version:
+            raise StaleVersionError()
+
+        if request.destination_revision != data.expected_destination_revision:
+            raise StaleVersionError("Destination revision mismatch")
+
+        # Check offer hasn't expired
+        server_time = await get_server_time_utc(self.session)
+        if request.offer_expires_at and server_time >= request.offer_expires_at:
+            await self.coord_repo.update_request_state(request, RequestState.TIMED_OUT)
+            await self.session.commit()
+            raise RequestExpiredError()
+
+        # Check incident state allows acceptance
+        if incident.state not in (IncidentState.EN_ROUTE, IncidentState.ARRIVED):
+            raise InvalidTransitionError("Incident not in valid state for acceptance")
+
+        # Check no active hold for this incident
+        active_hold = await self.coord_repo.get_active_hold_for_incident(incident.id)
+        if active_hold:
+            raise InvalidTransitionError("Incident already has an active hold")
+
+        # Update request state to ACCEPTED_HELD (hospital has accepted, now pending crew confirmation)
+        await self.coord_repo.update_request_state(
+            request, RequestState.ACCEPTED_HELD, response_actor=str(actor.id)
+        )
+
+        incident.state_version += 1
+        incident.version += 1
+
+        await self.incident_repo.add_event(
+            incident_id=incident.id,
+            event_type="request.closed",
+            state_version=incident.state_version,
+            payload={
+                "request_id": str(request.id),
+                "state": "ACCEPTED_HELD",
+                "offer_conversion": True,
+                "accepted_by": "hospital",
+            },
+        )
+
+        await self.coord_repo.store_idempotency(
+            actor_id=actor.id,
+            operation="hospital_accept_alternate_offer",
+            target_key=str(request_id),
+            key=idempotency_key,
+            request_hash=request_hash,
+            result_code="ACCEPTED_HELD",
+            response={"request_id": str(request.id)},
+            expires_at=server_time + timedelta(hours=24),
+        )
+
+        await self.session.commit()
+        return request
+
+    async def hospital_reject_alternate_offer(
+        self,
+        request_id: UUID,
+        data: AlternateOfferHospitalRejectRequest,
+        actor: User,
+        idempotency_key: str,
+    ) -> Request:
+        """Hospital rejects an alternate offer."""
+        request_hash = self._hash_request(data)
+        existing = await self.coord_repo.check_idempotency(
+            actor_id=actor.id,
+            operation="hospital_reject_alternate_offer",
+            target_key=str(request_id),
+            key=idempotency_key,
+            request_hash=request_hash,
+        )
+        if existing:
+            req = await self.coord_repo.get_request(UUID(existing["request_id"]))
+            if req:
+                return req
+
+        request = await self.coord_repo.get_request(request_id)
+        if not request:
+            raise NotFoundError("Request not found")
+
+        if request.kind != RequestKind.ALTERNATE:
+            raise InvalidTransitionError("Not an alternate offer")
+
+        if request.state != RequestState.ACCEPTED_OFFER:
+            raise InvalidTransitionError("Offer not in accepted state")
+
+        incident = await self.incident_repo.lock_incident(request.incident_id)
+        if not incident:
+            raise NotFoundError("Incident not found")
+
+        request = await self.coord_repo.lock_request(request_id)
+        if not request:
+            raise NotFoundError("Request not found")
+
+        if request.version != data.expected_request_version:
+            raise StaleVersionError()
+
+        if request.destination_revision != data.expected_destination_revision:
+            raise StaleVersionError("Destination revision mismatch")
+
+        server_time = await get_server_time_utc(self.session)
+
+        await self.coord_repo.update_request_state(
+            request, RequestState.REJECTED, reason_code=data.reason, response_actor=str(actor.id)
+        )
+
+        incident.state_version += 1
+        incident.version += 1
+
+        await self.incident_repo.add_event(
+            incident_id=incident.id,
+            event_type="request.closed",
+            state_version=incident.state_version,
+            payload={
+                "request_id": str(request.id),
+                "state": "REJECTED",
+                "reason": data.reason,
+                "offer_conversion": True,
+            },
+        )
+
+        await self.coord_repo.store_idempotency(
+            actor_id=actor.id,
+            operation="hospital_reject_alternate_offer",
+            target_key=str(request_id),
+            key=idempotency_key,
+            request_hash=request_hash,
+            result_code="REJECTED",
+            response={"request_id": str(request.id)},
+            expires_at=server_time + timedelta(hours=24),
+        )
+
+        await self.session.commit()
+        return request
 
     async def renew_hold(
         self,

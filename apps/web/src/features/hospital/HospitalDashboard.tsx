@@ -1,7 +1,8 @@
 import { Shield, AlertTriangle, Clock, CheckCircle, XCircle, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient, UseMutationResult } from '@tanstack/react-query'
 import { api } from '@/api/client'
+import { useAuthStore } from '@/features/auth/store'
 
 const STATE_COLORS: Record<string, string> = {
   PENDING: 'bg-warning-50 text-warning-700 border-warning-200',
@@ -38,14 +39,40 @@ interface HospitalRequestItem {
 
 export default function HospitalDashboard() {
   const [activeTab, setActiveTab] = useState<'incoming' | 'capacity'>('incoming')
+  const queryClient = useQueryClient()
+  const { user } = useAuthStore()
+
+  const facilityId = user?.facility_id
 
   const { data: incomingRequestsData = [], isLoading } = useQuery({
-    queryKey: ['hospital-requests'],
-    queryFn: () => api.listHospitalRequests('demo-facility-id'),
+    queryKey: ['hospital-requests', facilityId],
+    queryFn: () => facilityId ? api.listHospitalRequests(facilityId) : [],
     refetchInterval: 5000,
+    enabled: !!facilityId,
   })
 
   const incomingRequests: HospitalRequestItem[] = Array.isArray(incomingRequestsData) ? incomingRequestsData : []
+
+  const acceptMutation = useMutation<string, Error, string>({
+    mutationFn: (requestId: string) => api.acceptRequest(requestId, {
+      expected_request_version: 1,
+      expected_destination_revision: 0,
+    }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['hospital-requests', facilityId] })
+    },
+  })
+
+  const rejectMutation = useMutation<string, Error, { requestId: string; reason: string }>({
+    mutationFn: ({ requestId, reason }: { requestId: string; reason: string }) => api.rejectRequest(requestId, {
+      expected_request_version: 1,
+      expected_destination_revision: 0,
+      reason,
+    }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['hospital-requests', facilityId] })
+    },
+  })
 
   return (
     <div className="space-y-6">
@@ -55,8 +82,12 @@ export default function HospitalDashboard() {
           <h1 className="text-2xl font-bold text-gray-900">Hospital Dashboard</h1>
           <p className="text-gray-600 mt-1">Incoming requests and capacity management</p>
         </div>
-        <button onClick={() => {}} className="btn-ghost btn-sm">
-          <RefreshCw className="w-4 h-4" />
+        <button
+          onClick={() => queryClient.invalidateQueries({ queryKey: ['hospital-requests', facilityId] })}
+          disabled={isLoading}
+          className="btn-ghost btn-sm"
+        >
+          <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
         </button>
       </div>
 
@@ -93,15 +124,27 @@ export default function HospitalDashboard() {
       </div>
 
       {activeTab === 'incoming' ? (
-        <IncomingRequestsTab requests={incomingRequests} isLoading={isLoading} />
+        <IncomingRequestsTab 
+          requests={incomingRequests} 
+          isLoading={isLoading}
+          acceptMutation={acceptMutation}
+          rejectMutation={rejectMutation}
+        />
       ) : (
-        <CapacityTab />
+        <CapacityTab facilityId={facilityId ?? undefined} />
       )}
     </div>
   )
 }
 
-function IncomingRequestsTab({ requests, isLoading }: { requests: HospitalRequestItem[]; isLoading: boolean }) {
+interface IncomingRequestsTabProps {
+  requests: HospitalRequestItem[]
+  isLoading: boolean
+  acceptMutation: UseMutationResult<string, Error, string, unknown>
+  rejectMutation: UseMutationResult<string, Error, { requestId: string; reason: string }, unknown>
+}
+
+function IncomingRequestsTab({ requests, isLoading, acceptMutation, rejectMutation }: IncomingRequestsTabProps) {
   if (isLoading) {
     return (
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -124,14 +167,122 @@ function IncomingRequestsTab({ requests, isLoading }: { requests: HospitalReques
 
   return (
     <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-      {requests.map((req) => (
-        <RequestCard key={req.id} request={req} />
-      ))}
+      {requests.map((req) => {
+        return (
+          <RequestCard 
+            key={req.id} 
+            request={req}
+            onAccept={acceptMutation.mutate}
+            onReject={rejectMutation.mutate}
+            isAccepting={acceptMutation.isPending}
+            isRejecting={rejectMutation.isPending}
+          />
+        )
+      })}
     </div>
   )
 }
 
-function CapacityTab() {
+interface RequestCardProps {
+  request: HospitalRequestItem
+  onAccept: (requestId: string) => void
+  onReject: ({ requestId, reason }: { requestId: string; reason: string }) => void
+  isAccepting: boolean
+  isRejecting: boolean
+}
+
+function RequestCard({ request, onAccept, onReject, isAccepting, isRejecting }: RequestCardProps) {
+  const colorClass = STATE_COLORS[request.state] || STATE_COLORS.PENDING
+  const stateLabel = STATE_LABELS[request.state] || request.state
+  const expiresAt = new Date(request.expires_at)
+  const now = new Date()
+  const secondsRemaining = Math.max(0, Math.floor((expiresAt.getTime() - now.getTime()) / 1000))
+  const isPending = request.state === 'PENDING'
+
+  const handleAccept = () => {
+    if (isPending && !isAccepting) {
+      onAccept(request.id)
+    }
+  }
+
+  const handleReject = () => {
+    if (isPending && !isRejecting) {
+      const reason = prompt('Reason for declining (optional):') || 'DECLINED'
+      onReject({ requestId: request.id, reason })
+    }
+  }
+
+  return (
+    <article className={`card p-4 border transition-all ${colorClass.replace('bg-', 'border-')}`}>
+      <div className="flex items-start justify-between mb-3">
+        <div className="flex items-center gap-2">
+          <div className={`p-2 rounded-lg ${colorClass}`}>
+            {request.state === 'PENDING' && (
+              <svg className="w-4 h-4 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+              </svg>
+            )}
+            {request.state === 'ACCEPTED_HELD' && <CheckCircle className="w-4 h-4 text-green-500" />}
+            {request.state === 'ACCEPTED_OFFER' && <Clock className="w-4 h-4 text-blue-500" />}
+            {request.state === 'REJECTED' || request.state === 'TIMED_OUT' || request.state === 'CAPACITY_CONFLICT' && <XCircle className="w-4 h-4 text-red-500" />}
+          </div>
+          <div>
+            <h4 className="font-semibold text-gray-900 truncate">Incident {request.incident_id.slice(0, 8)}</h4>
+            <p className="text-sm text-gray-600">Request {request.id.slice(0, 8)}</p>
+          </div>
+        </div>
+        <span className={`px-2 py-1 rounded text-xs font-medium ${colorClass}`}>
+          {stateLabel}
+        </span>
+      </div>
+
+      <div className="space-y-2 mb-3">
+        <div className="flex items-center justify-between text-sm">
+          <span className="text-gray-500">Bundle:</span>
+          <span className="font-medium text-gray-900">
+            {Object.entries(request.bundle).map(([resource, units]) => (
+              <span key={resource}>{resource}: {units} units</span>
+            ))}
+          </span>
+        </div>
+        <div className="flex items-center justify-between text-sm">
+          <span className="text-gray-500">Expires in:</span>
+          <span className={`font-mono text-sm ${secondsRemaining < 10 ? 'text-danger-600 font-bold' : 'text-gray-700'}`}>
+            {secondsRemaining}s
+          </span>
+        </div>
+      </div>
+
+      <div className="pt-3 border-t border-gray-100 flex gap-2">
+        <button
+          className="flex-1 btn-success btn-sm"
+          disabled={!isPending || isAccepting}
+          onClick={handleAccept}
+        >
+          {isAccepting ? 'Accepting...' : 'Accept'}
+        </button>
+        <button
+          className="flex-1 btn-danger btn-sm"
+          disabled={!isPending || isRejecting}
+          onClick={handleReject}
+        >
+          {isRejecting ? 'Declining...' : 'Decline'}
+        </button>
+      </div>
+
+      {secondsRemaining <= 0 && request.state === 'PENDING' && (
+        <div className="mt-3 p-2 rounded-lg bg-danger-50 text-danger-700 text-xs text-center">
+          Request has timed out
+        </div>
+      )}
+    </article>
+  )
+}
+
+function CapacityTab({ facilityId: _facilityId }: { facilityId: string | undefined }) {
+  // In a real implementation, this would fetch from the API
+  // For now, show placeholder
   return (
     <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
       <CapacityCard
@@ -182,81 +333,6 @@ function CapacityCard({ title, free, total, status, dataQuality }: { title: stri
         <span className="text-gray-600 capitalize">{status}</span>
       </div>
     </div>
-  )
-}
-
-function RequestCard({ request }: { request: HospitalRequestItem }) {
-  const colorClass = STATE_COLORS[request.state] || STATE_COLORS.PENDING
-  const stateLabel = STATE_LABELS[request.state] || request.state
-  const expiresAt = new Date(request.expires_at)
-  const now = new Date()
-  const secondsRemaining = Math.max(0, Math.floor((expiresAt.getTime() - now.getTime()) / 1000))
-
-  return (
-    <article className={`card p-4 border transition-all ${colorClass.replace('bg-', 'border-')}`}>
-      <div className="flex items-start justify-between mb-3">
-        <div className="flex items-center gap-2">
-          <div className={`p-2 rounded-lg ${colorClass}`}>
-            {request.state === 'PENDING' && (
-              <svg className="w-4 h-4 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-              </svg>
-            )}
-            {request.state === 'ACCEPTED_HELD' && <CheckCircle className="w-4 h-4 text-green-500" />}
-            {request.state === 'ACCEPTED_OFFER' && <Clock className="w-4 h-4 text-blue-500" />}
-            {request.state === 'REJECTED' || request.state === 'TIMED_OUT' || request.state === 'CAPACITY_CONFLICT' && <XCircle className="w-4 h-4 text-red-500" />}
-          </div>
-          <div>
-            <h4 className="font-semibold text-gray-900 truncate">Incident {request.incident_id.slice(0, 8)}</h4>
-            <p className="text-sm text-gray-600">Request {request.id.slice(0, 8)}</p>
-          </div>
-        </div>
-        <span className={`px-2 py-1 rounded text-xs font-medium ${colorClass}`}>
-          {stateLabel}
-        </span>
-      </div>
-
-      <div className="space-y-2 mb-3">
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-gray-500">Bundle:</span>
-          <span className="font-medium text-gray-900">
-            {Object.entries(request.bundle).map(([resource, units]) => (
-              <span key={resource}>{resource}: {units} units</span>
-            ))}
-          </span>
-        </div>
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-gray-500">Expires in:</span>
-          <span className={`font-mono text-sm ${secondsRemaining < 10 ? 'text-danger-600 font-bold' : 'text-gray-700'}`}>
-            {secondsRemaining}s
-          </span>
-        </div>
-      </div>
-
-      <div className="pt-3 border-t border-gray-100 flex gap-2">
-        <button
-          className="flex-1 btn-success btn-sm"
-          disabled={request.state !== 'PENDING'}
-          onClick={() => {}}
-        >
-          Accept
-        </button>
-        <button
-          className="flex-1 btn-danger btn-sm"
-          disabled={request.state !== 'PENDING'}
-          onClick={() => {}}
-        >
-          Decline
-        </button>
-      </div>
-
-      {secondsRemaining <= 0 && request.state === 'PENDING' && (
-        <div className="mt-3 p-2 rounded-lg bg-danger-50 text-danger-700 text-xs text-center">
-          Request has timed out
-        </div>
-      )}
-    </article>
   )
 }
 
