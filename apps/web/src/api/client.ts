@@ -94,6 +94,7 @@ export interface ConnectionState {
 export class ApiClient {
   private client: AxiosInstance
   private csrfToken: string | null = null
+  private accessToken: string | null = null
   private mode: ConnectionMode
   private connectionState: ConnectionState
   private stateListeners: Set<(state: ConnectionState) => void> = new Set()
@@ -117,13 +118,16 @@ export class ApiClient {
       timeout: 10000,
     })
 
-    // Request interceptor for idempotency key and CSRF
+    // Request interceptor for idempotency key, CSRF, and Authorization
     this.client.interceptors.request.use((config: InternalAxiosRequestConfig) => {
       if (['post', 'put', 'patch', 'delete'].includes(config.method || '')) {
         config.headers['Idempotency-Key'] = crypto.randomUUID()
       }
       if (this.csrfToken && ['post', 'put', 'patch', 'delete'].includes(config.method || '')) {
         config.headers['X-CSRF-Token'] = this.csrfToken
+      }
+      if (this.accessToken) {
+        config.headers['Authorization'] = `Bearer ${this.accessToken}`
       }
       return config
     })
@@ -258,12 +262,17 @@ export class ApiClient {
       return { access_token: 'demo-token', token_type: 'bearer', expires_in: 28800, user: DEMO_USER, demo_mode: true }
     }
     const response = await this.client.post('/auth/login', { login, password })
-    return response.data
+    const data = response.data
+    if (data.access_token) {
+      this.accessToken = data.access_token
+    }
+    return data
   }
 
   async logout() {
     if (this.mode === 'preview') return { message: 'Logged out' }
     const response = await this.client.post('/auth/logout')
+    this.accessToken = null
     return response.data
   }
 

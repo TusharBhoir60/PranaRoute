@@ -78,19 +78,19 @@ def decode_token(token: str) -> dict[str, Any] | None:
 
 
 def get_current_user_id(request: Request) -> UUID:
-    """Extract user ID from session cookie (primary) or Authorization header."""
-    # Try session cookie first
-    session_token = request.cookies.get(settings.session_cookie_name)
-    if session_token:
-        payload = decode_token(session_token)
-        if payload and "sub" in payload:
-            return UUID(payload["sub"])
-
-    # Fallback to Authorization header (for API clients)
+    """Extract user ID from Authorization header (primary) or session cookie (fallback)."""
+    # Try Authorization header first (for API clients)
     auth_header = request.headers.get("Authorization")
     if auth_header and auth_header.startswith("Bearer "):
         token = auth_header[7:]
         payload = decode_token(token)
+        if payload and "sub" in payload:
+            return UUID(payload["sub"])
+
+    # Fallback to session cookie (for browser-based sessions)
+    session_token = request.cookies.get(settings.session_cookie_name)
+    if session_token:
+        payload = decode_token(session_token)
         if payload and "sub" in payload:
             return UUID(payload["sub"])
 
