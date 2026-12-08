@@ -35,7 +35,10 @@ function App() {
         const response = await api.getMe()
         const user = (response as any).data?.user || (response as any).data
         if (user) {
-          login(user)
+          // In preview mode, getMe returns user without token
+          // In backend mode, token is in cookie, not returned by getMe
+          // For rehydration, we just need the user object; token will be in cookie
+          login(user, '')
         }
       } catch {
         // Not authenticated
