@@ -1,5 +1,6 @@
 """FastAPI application factory."""
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
@@ -14,6 +15,7 @@ from app.core.errors import (
     http_exception_handler,
     pranaroute_exception_handler,
 )
+from app.tasks.outbox import start_outbox_worker
 
 
 @asynccontextmanager
@@ -21,8 +23,15 @@ async def lifespan(app: FastAPI):
     """Application lifespan."""
     # Startup
     await init_db()
+    # Start outbox delivery worker
+    outbox_task = start_outbox_worker(interval=2.0)
     yield
     # Shutdown
+    outbox_task.cancel()
+    try:
+        await outbox_task
+    except asyncio.CancelledError:
+        pass
     await close_db()
 
 
