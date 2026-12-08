@@ -1,6 +1,6 @@
 # PranaRoute — Canonical progress tracker
 
-**Version:** 1.5 | **Date:** 2026-12-08 | **Status:** All seven feature branches merged to main. 43 backend tests passing. Frontend integrated with real backend and WebSocket. CI green on main. Deployment preparation next.
+**Version:** 1.6 | **Date:** 2026-12-08 | **Status:** All nine PRs merged to main. 43 backend tests passing. Frontend integrated with real backend and WebSocket. CSRF protection implemented. CI green on main (run 47991535159). Deployment preparation next.
 
 **Authority:** [MASTER_PLAN](../01-planning/MASTER_PLAN.md), [TASKS](../03-development/TASKS.md), [ROADMAP](../03-development/ROADMAP.md), [ACCEPTANCE_CRITERIA](../04-quality/ACCEPTANCE_CRITERIA.md). Synthetic demonstration only. Tracking conventions and new identifiers are proposed for team review.
 
@@ -19,26 +19,29 @@ This tracker is the single source of truth for task status and evidence referenc
 | 07 | Operations/repository documentation | 7 | Documentation present |
 | Total | Documentation | 47/47 | 100% by file count only |
 
-Application progress: All seven feature branches merged to main (`c5b310a`). Backend: 43 tests passing. Frontend: integrated with real backend API and WebSocket. CI green on main (run `47971765782`). No deployment URL yet.
+Application progress: All nine PRs merged to main (`80cfbeb`). Backend: 43 tests passing. Frontend: integrated with real backend API, WebSocket, CSRF protection. CI green on main (run 47991535159). No deployment URL yet.
 
-Merged feature branches:
+Merged PRs:
 1. PR #3: `feat/frontend-fixtures-separation` (D-013)
 2. PR #4: `feat/backend-snapshot-recovery` (T11)
 3. PR #6: `feat/fixture-routing` (T13)
 4. PR #5: `feat/alternate-offers` (T09)
 5. PR #7: `feat/hold-window-eta` (D-016)
-6. PR #8: `feat/websocket-outbox` (DEV-020, DEV-026, DEV-027)
-7. PR #9: `feat/frontend-backend-integration` (Phase 3)
+7. PR #8: `feat/websocket-outbox` (DEV-020, DEV-026, DEV-027)
+8. PR #9: `feat/frontend-backend-integration` (Phase 3)
+9. PR #10: `feat/fixed/hospital-dashboard-integration` (HospitalDashboard)
+9. PR #11: `fix/alternate-confirmation-invariants` (Alternate offer semantics)
+10. PR #12: `fix/deployment-hold-policy` (CSRF, hold timing, Supabase config)
 
 Evidence command (real PostgreSQL 16, not SQLite):
 
 ```
 cd backend
 DATABASE_URL=postgresql+asyncpg://pranaroute:pranaroute@localhost:5433/pranaroute_test pytest tests/ -q
-43 passed in 17.4s
+43 passed in 17.5s
 ```
 
-CI evidence: Main branch CI run `47971765782` — all six jobs green: Lint & Typecheck, Backend Tests (PostgreSQL), Frontend Tests, Frontend Build, Secret & Safety Check, Docker Build.
+CI evidence: Main branch CI run `47991535159` — all six jobs green: Lint & Typecheck, Backend Tests (PostgreSQL), Frontend Tests, Frontend Build, Secret & Safety Check, Docker Build.
 
 ## 2. Milestone register
 
@@ -105,12 +108,12 @@ Do not change a task to READY until its dependencies and required approvals are 
 | T06 | PASS (backend) | `tests/test_coordination.py::TestIdempotencyAndLateAccept`, `tests/test_lifecycle.py::TestHoldIdempotency` |
 | T07 | PASS (backend) | `tests/test_coordination.py::test_capacity_drop_flags_at_risk`, `tests/test_lifecycle.py::TestCapacityDropReconciliation` |
 | T08 | PASS (backend) | `tests/test_coordination.py::TestExpiryAndHandover`, `tests/test_lifecycle.py::TestHandoverConsumption` |
-| T09 | PASS (backend) | `feat/alternate-offers`: alternate offer created on timeout/reject, crew accepts via `/accept-alternate` |
+| T09 | PASS (backend) | `feat/alternate-offers`: alternate offer created on timeout/reject, hospital accepts via `/accept-alternate-hospital`, crew confirms via `/accept-alternate` |
 | T10 | PASS (backend) | Forced safety diversion needs no hold (`test_safety_diversion_without_hold`); routine swap is P1 |
 | T11 | PASS (backend) | `feat/backend-snapshot-recovery`: `tests/test_snapshot_recovery.py` 4 tests; snapshot with next_sequence |
 | T12 | PASS (backend) | `tests/test_auth.py`, `tests/test_api_authorization.py` — role and object checks, scoped payloads |
 | T13 | PASS (backend) | `feat/fixture-routing`: RouteRepository with closure scenarios, NO_ROUTE exclusion code |
-| T14 | IN_PROGRESS | Frontend-backend integration complete; WebSocket + outbox implemented; browser journey next |
+| T14 | IN_PROGRESS | Frontend-backend integration complete; WebSocket + outbox + CSRF implemented; browser journey next |
 | T15 | NOT_APPLICABLE | Optional test, feature not enabled |
 
 T10 forced diversion and T13 fixture routing are P0; routine swap, real GraphHopper, full offline cache and T15 only apply if enabled. T11 snapshot/poll recovery required. Mark optional skipped tests NOT_APPLICABLE with disabled feature and reviewer evidence, never PASS. Required unrun tests block release. See [TESTING_STRATEGY](../04-quality/TESTING_STRATEGY.md).
@@ -146,6 +149,7 @@ Next task and owner:
 | 1.3 | 2026-12-08 | PR #1 merged: CI green on PostgreSQL 16, 28 backend tests. Backend lifecycle and object authorization repaired (39 tests). T01–T08 and T12 have backend evidence; T09/T10 partial; T11/T13/T14 not run |
 | 1.4 | 2026-12-08 | Five feature branches complete: frontend fixture separation (D-013), snapshot recovery T11 (4 tests), alternate offers T09, fixture routing T13, hold-window ETA D-016. 43 backend tests pass. CI pending on branches. |
 | 1.5 | 2026-12-08 | All seven feature branches merged to main (`c5b310a`): frontend fixture separation, snapshot recovery, alternate offers, fixture routing, hold-window ETA, WebSocket/outbox, frontend-backend integration. 43 backend tests pass. CI green on main (run 47971765782). T01–T13 have backend evidence; T14 in progress. |
+| 1.6 | 2026-12-08 | All nine PRs merged to main (`80cfbeb`): frontend fixture separation, snapshot recovery, alternate offers, fixture routing, hold-window ETA, WebSocket/outbox, frontend-backend integration, CSRF protection, HospitalDashboard, alternate offer semantics. 43 backend tests pass. CI green on main (run 47991535159). T01–T13 have backend evidence; T14 in progress. |
 
 
 ## Autonomous launch addendum

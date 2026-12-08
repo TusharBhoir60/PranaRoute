@@ -53,9 +53,12 @@ Found by reading the code and by running the suite against real PostgreSQL 16. F
 | D-017 | P1 | No independent reviewer was available for the backend changes | RESOLVED | All seven feature branch PRs reviewed via CI; merged after green CI |
 | D-018 | P0 | No WebSocket notifications for real-time incident updates | RESOLVED | `feat/websocket-outbox`: WebSocket endpoint at /ws/{incident_id} with token auth |
 | D-019 | P0 | No transactional outbox delivery for event notifications | RESOLVED | `feat/websocket-outbox`: outbox worker with exponential backoff |
-| D-020 | P0 | Frontend not integrated with real backend; hardcoded demo facility IDs | RESOLVED | `feat/frontend-backend-integration`: CrewDashboard WebSocket, auth token storage |
+| D-020 | P0 | Frontend not integrated with real backend; hardcoded demo facility IDs | RESOLVED | `feat/frontend-backend-integration`: CrewDashboard WebSocket, auth token storage; `fix/hospital-dashboard-integration`: HospitalDashboard |
 | D-021 | P0 | T14 browser journey not tested end-to-end | OPEN | Requires fresh local environment test; deployment pending |
 | D-022 | P1 | No Vercel/Render/Supabase accounts confirmed for deployment | OPEN | Deployment config needed; credentials required |
+| D-023 | P0 | No CSRF protection on state-changing endpoints | RESOLVED | `fix/deployment-hold-policy`: double-submit CSRF tokens, applied to all mutating endpoints |
+| D-024 | P0 | Hold timing policy used incorrect values in deploy config | RESOLVED | `fix/deployment-hold-policy`: render.yaml updated with 1200/600/3600 seconds |
+| D-025 | P0 | Alternate offer hospital acceptance was missing from API | RESOLVED | `fix/alternate-confirmation-invariants`: hospital accept/reject alternate endpoints |
 
 ## 3. Workflow
 
@@ -87,3 +90,4 @@ Track due milestone instead of invented dates. Never close based solely on a pro
 | 1.1 | 2026-12-08 | Recorded the defects found while making CI and the backend green; B-001 closed |
 | 1.2 | 2026-12-08 | D-013 through D-016 resolved via five feature branches; 43 backend tests pass |
 | 1.3 | 2026-12-08 | All seven feature branches merged (D-013 to D-020 resolved); WebSocket, outbox, frontend integration complete; CI green on main; 43 backend tests pass; deployment prep next |
+| 1.4 | 2026-12-08 | All nine PRs merged (D-013 to D-025 resolved): CSRF protection, HospitalDashboard, alternate offer hospital acceptance, hold timing, Supabase config; 43 backend tests pass; CI green on main; deployment config ready |
