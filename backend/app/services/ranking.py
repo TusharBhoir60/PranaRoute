@@ -15,6 +15,7 @@ from app.repositories.events import EventRepository
 from app.repositories.facility import FacilityRepository
 from app.repositories.incident import IncidentRepository
 from app.repositories.readiness import ReadinessRepository, calculate_ett
+from app.repositories.routing import RouteRepository
 from app.schemas.ranking import ExcludedFacility, RankedFacility, RankRequest, RankResponse
 
 
@@ -27,6 +28,7 @@ class RankingService:
         self.incident_repo = IncidentRepository(session)
         self.readiness_repo = ReadinessRepository(session)
         self.event_repo = EventRepository(session)
+        self.route_repo = RouteRepository()
 
     async def rank_hospitals(
         self, incident_id: UUID, data: RankRequest, actor: User
@@ -225,16 +227,14 @@ class RankingService:
     async def _get_fixture_route(
         self, location_ref: str, facility: Facility
     ) -> dict[str, Any] | None:
-        """Get fixture route (simplified for MVP)."""
-        # In reality, this would call the routing adapter
-        # For MVP, return synthetic route
-        return {
-            "travel_minutes": 15,  # Synthetic
-            "distance_meters": 5000,
-            "geometry_ref": None,
-            "source": "fixture",
-            "observed_at": datetime.now(timezone.utc),
-        }
+        """Get fixture route from repository with closure support.
+
+        Route unavailable is a normal explicit ranking outcome, not fabricated ETA.
+        Returns None if no route exists or route is closed.
+        """
+        server_time = await get_server_time_utc(self.session)
+        route = self.route_repo.get_route(location_ref, facility, server_time)
+        return route
 
     async def _get_fallback(
         self, facility: Facility, pathway_code: str, incident_id: UUID
