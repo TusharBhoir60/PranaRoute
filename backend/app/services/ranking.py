@@ -157,8 +157,8 @@ class RankingService:
             },
             ruleset_version="v4",
             policy_version="v4",
-            ranked=[r.model_dump(mode='json') for r in ranked[:3]],  # Top 3
-            excluded=[e.model_dump(mode='json') for e in excluded],
+            ranked=[r.model_dump(mode="json") for r in ranked[:3]],  # Top 3
+            excluded=[e.model_dump(mode="json") for e in excluded],
         )
         self.session.add(snapshot)
         await self.session.flush()
