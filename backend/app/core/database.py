@@ -18,7 +18,7 @@ def create_engine() -> AsyncEngine:
     """Create async database engine."""
     return create_async_engine(
         settings.database_url,
-        echo=settings.app_env == "test",
+        hide_parameters=True,
         poolclass=NullPool if settings.app_env == "test" else None,
         pool_pre_ping=True,
         pool_recycle=3600,

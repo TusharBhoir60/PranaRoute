@@ -19,7 +19,7 @@ class LoginRequest(BaseModel):
 class LoginResponse(BaseModel):
     """Login response."""
 
-    access_token: str
+    access_token: str | None = None
     token_type: str = "bearer"
     expires_in: int
     user: "UserResponse"
@@ -46,4 +46,6 @@ class UserResponse(BaseModel):
     facility_id: UUID | None = None
     active: bool
     created_at: datetime
+    crew_id: UUID | None = None
+    crew_label: str | None = None
     model_config = ConfigDict(extra="forbid", from_attributes=True)

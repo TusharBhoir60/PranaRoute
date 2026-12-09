@@ -1,23 +1,23 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from '@/App'
+import { api, ApiError } from '@/api/client'
 import { useAuthStore } from '@/features/auth/store'
 
-// Mock the auth store
-vi.mock('@/features/auth/store', () => ({
-  useAuthStore: vi.fn(),
+vi.mock('@/features/admin/AdminDashboard', () => ({
+  default: () => <h1>Admin dashboard</h1>,
 }))
 
-function renderApp() {
+function renderApp(path = '/login') {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={['/login']}>
+      <MemoryRouter initialEntries={[path]}>
         <App />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -26,44 +26,37 @@ function renderApp() {
 
 describe('App', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
-  })
-
-  afterEach(() => {
     vi.restoreAllMocks()
+    useAuthStore.getState().logout()
+    vi.spyOn(api, 'getMe').mockRejectedValue(new ApiError('Not authenticated', 401, null))
   })
 
-  it('renders login page when not authenticated', () => {
-    const mockUseAuthStore = vi.mocked(useAuthStore)
-    mockUseAuthStore.mockReturnValue({
-      user: null,
-      isAuthenticated: false,
-      login: vi.fn(),
-      logout: vi.fn(),
-      hasPermission: vi.fn(() => false),
-      hasRole: vi.fn(() => false),
-    } as any)
-
+  it('renders login after checking the session', async () => {
     renderApp()
 
-    expect(screen.getByText(/PranaRoute/i)).toBeInTheDocument()
-    expect(screen.getByText(/Sign In/i)).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Sign In' })).toBeInTheDocument()
   })
 
-  it('shows demo mode banner', () => {
-    const mockUseAuthStore = vi.mocked(useAuthStore)
-    mockUseAuthStore.mockReturnValue({
-      user: null,
-      isAuthenticated: false,
-      login: vi.fn(),
-      logout: vi.fn(),
-      hasPermission: vi.fn(() => false),
-      hasRole: vi.fn(() => false),
-    } as any)
-
+  it('shows demo mode before the server responds', () => {
+    vi.mocked(api.getMe).mockImplementation(() => new Promise(() => {}))
     renderApp()
 
-    // The synthetic-demo banner is shown on every screen (app shell + login).
-    expect(screen.getAllByText(/SYNTHETIC DEMO MODE/i).length).toBeGreaterThan(0)
+    expect(screen.getByText(/SYNTHETIC DEMO MODE/i)).toBeInTheDocument()
+  })
+
+  it('restores an authenticated deep link from the server session', async () => {
+    vi.mocked(api.getMe).mockResolvedValue({
+      id: 'synthetic-admin',
+      login: 'admin',
+      role: 'ADMIN',
+      facility_id: null,
+      active: true,
+      created_at: '2026-12-08T00:00:00Z',
+    })
+    window.localStorage.setItem('pranaroute-auth', '{"state":{"isAuthenticated":true}}')
+    renderApp('/admin')
+
+    expect(await screen.findByRole('heading', { name: 'Admin dashboard' })).toBeInTheDocument()
+    expect(window.localStorage.getItem('pranaroute-auth')).toBeNull()
   })
 })

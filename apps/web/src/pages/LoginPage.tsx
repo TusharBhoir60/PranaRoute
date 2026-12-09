@@ -29,10 +29,10 @@ export default function LoginPage() {
 
     try {
       const response = await api.login(login, password)
-      loginUser(response.user, response.access_token)
+      loginUser(response.user)
       navigate(getDefaultRoute(response.user.role))
-    } catch (err: any) {
-      setError(err.response?.data?.error?.message || 'Invalid credentials')
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Invalid credentials')
     } finally {
       setLoading(false)
     }
@@ -46,10 +46,10 @@ export default function LoginPage() {
 
     try {
       const response = await api.login(demoLogin, demoPassword)
-      loginUser(response.user, response.access_token)
+      loginUser(response.user)
       navigate(getDefaultRoute(response.user.role))
-    } catch (err: any) {
-      setError(err.response?.data?.error?.message || 'Demo login failed')
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Demo login failed')
     } finally {
       setLoading(false)
     }
