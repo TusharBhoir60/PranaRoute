@@ -27,6 +27,7 @@ Current canonical status: [PROGRESS](PROGRESS.md). Open decisions and blockers: 
 |---|---|---|---|---|
 | S-009 | 2026-12-07 | BUILD | Repository bootstrap, Compose with PostgreSQL 16, backend and frontend scaffold, first CI workflow | Merged to `main` as `9d77e1b` through PR #1. Frontend build clean. No test evidence at that revision |
 | S-010 | 2026-12-08 | BUILD/REVIEW | CI made green; backend lifecycle and object authorization repaired | `cd backend && DATABASE_URL=postgresql+asyncpg://pranaroute:pranaroute@localhost:5433/pranaroute_test pytest tests/ -q` → `39 passed in 14.93s`. `ruff check` and `ruff format --check` clean. CI run `47892233884`: six jobs green. Branch `fix/backend-correctness` (commits `ecad5b5`, `b4a9d76`) pushed for review. No independent reviewer yet |
+| S-011 | 2026-12-09 | BUILD/QA | Stabilized `test/p0-browser-validation` (PR #13): fixed loopback `navigator.onLine` stale-state bug, JSON `ALLOWED_ORIGINS` parsing, offline font console errors, Dispatch draft/alerts/crews API, ETT/timeline details, same-destination no-op, and expanded acceptance tests | `ruff check` & `ruff format --check` clean; `deploy/check_config.py` & `docker compose config --quiet` ok; `pytest` → 59/59 passed (local PostgreSQL 14.25); `npm run lint`, `tsc --noEmit`, `vitest run` (9/9), `npm run build` (incl. `VITE_DISABLE_WEBSOCKET=true`) passed; `npx playwright test` → 22/22 passed |
 
 ## 3. Session protocol
 

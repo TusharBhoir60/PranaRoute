@@ -1,20 +1,20 @@
 # PranaRoute — Current handoff and session transfer protocol
 
-**Version:** 1.5 | **Date:** 2026-12-08 | **Status:** All ten PRs merged; full stack integrated with 43 backend tests passing; CSRF protection implemented; deployment config ready.
+**Version:** 1.6 | **Date:** 2026-12-09 | **Status:** P0 stabilization complete on `test/p0-browser-validation` (PR #13); 59 backend tests, 9 Vitest tests, and 22 Playwright full-stack browser tests passing locally. Ready for remote CI verification and independent release review.
 
 ## 1. Current state
 
-The repository is live and the backend runs against real PostgreSQL 16. `main` is at `80cfbeb` (all ten PRs merged, CI green, 43 backend tests). Backend fully implemented with all P0 features. Frontend fully integrated with real backend API, WebSocket, and CSRF protection. Prototype URL NOT_DEPLOYED.
+The repository runs end-to-end against real PostgreSQL and FastAPI with production Vite bundling. `test/p0-browser-validation` (PR #13) passes all P0 acceptance checks locally (T01–T09, forced T10, T11 snapshot/WS/polling recovery, T12 authorization/CSRF, T13 fixture routing, T14 browser journeys; T15 P1 not enabled). Prototype URL NOT_DEPLOYED.
 
 | Field | Current value |
 |---|---|
-| Active milestone | MS05 — P0 acceptance gate in progress |
-| Next candidate | Run full P0 acceptance suite (T01–T14) with fresh local environment, then deploy |
-| Mode | BUILD |
-| Branch / commit | main / main / 80cfbeb |
-| Owner | Single developer so far; owner slots A–D still unassigned (I-002) |
-| Runtime/test evidence | `pytest tests/ -q` → 43 passed against PostgreSQL 16; CI run 47991535159 green |
-| P0 gate | T01–T13 have backend evidence; T14 browser journey in progress |
+| Active milestone | MS05 — P0 acceptance gate (`IN_REVIEW`) |
+| Next candidate | Push `test/p0-browser-validation`, verify remote CI on PR #13 (PostgreSQL 16), and perform independent release review before merge/deployment |
+| Mode | QA / REVIEW |
+| Branch / base | `test/p0-browser-validation` / `main` |
+| Owner | Single developer / autonomous takeover; owner slots A–D remain unassigned |
+| Runtime/test evidence | `pytest` → 59/59 passed (PostgreSQL); `vitest` → 9/9 passed; `playwright` → 22/22 passed |
+| P0 gate | T01–T14 PASS locally; T10 routine swap, T11 route cache, T13 GraphHopper, T15 NOT_APPLICABLE (P1 disabled) |
 | P1/P2 | Not started |
 
 ## 2. Carry-forward decisions and blockers

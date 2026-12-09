@@ -1,6 +1,6 @@
 # PranaRoute — Open issues and blocker register
 
-**Version:** 1.1 | **Date:** 2026-12-08 | **Status:** B-001 (PostgreSQL test access) closed. B-002 (Pages enablement) superseded by the integrated deployment direction. Backend defects found in review are fixed on `fix/backend-correctness`; the remaining gaps are listed below.
+**Version:** 1.2 | **Date:** 2026-12-09 | **Status:** B-001 (PostgreSQL test access) and D-021 (T14 browser acceptance) resolved on `test/p0-browser-validation`. Remaining open gaps: D-022 (deployment accounts/credentials) and independent release review.
 
 **Authority:** [MASTER_PLAN](../01-planning/MASTER_PLAN.md), [TASKS](../03-development/TASKS.md), [ROADMAP](../03-development/ROADMAP.md), [ACCEPTANCE_CRITERIA](../04-quality/ACCEPTANCE_CRITERIA.md). Synthetic demonstration only. Tracking conventions and new identifiers are proposed for team review.
 
@@ -54,7 +54,7 @@ Found by reading the code and by running the suite against real PostgreSQL 16. F
 | D-018 | P0 | No WebSocket notifications for real-time incident updates | RESOLVED | `feat/websocket-outbox`: WebSocket endpoint at /ws/{incident_id} with token auth |
 | D-019 | P0 | No transactional outbox delivery for event notifications | RESOLVED | `feat/websocket-outbox`: outbox worker with exponential backoff |
 | D-020 | P0 | Frontend not integrated with real backend; hardcoded demo facility IDs | RESOLVED | `feat/frontend-backend-integration`: CrewDashboard WebSocket, auth token storage; `fix/hospital-dashboard-integration`: HospitalDashboard |
-| D-021 | P0 | T14 browser journey not tested end-to-end | OPEN | Requires fresh local environment test; deployment pending |
+| D-021 | P0 | T14 browser journey not tested end-to-end | RESOLVED | `apps/web/tests/t14-acceptance.spec.ts` (22/22 passing against fresh seeded PostgreSQL and live FastAPI) |
 | D-022 | P1 | No Vercel/Render/Supabase accounts confirmed for deployment | OPEN | Deployment config needed; credentials required |
 | D-023 | P0 | No CSRF protection on state-changing endpoints | RESOLVED | `fix/deployment-hold-policy`: double-submit CSRF tokens, applied to all mutating endpoints |
 | D-024 | P0 | Hold timing policy used incorrect values in deploy config | RESOLVED | `fix/deployment-hold-policy`: render.yaml updated with 1200/600/3600 seconds |

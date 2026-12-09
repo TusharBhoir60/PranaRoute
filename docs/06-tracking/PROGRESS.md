@@ -1,6 +1,6 @@
 # PranaRoute — Canonical progress tracker
 
-**Version:** 1.6 | **Date:** 2026-12-08 | **Status:** All nine PRs merged to main. 43 backend tests passing. Frontend integrated with real backend and WebSocket. CSRF protection implemented. CI green on main (run 47991535159). Deployment preparation next.
+**Version:** 1.7 | **Date:** 2026-12-09 | **Status:** P0 stabilization verified on `test/p0-browser-validation` (PR #13): 59 backend Pytest tests, 9 Vitest tests, and 22 Playwright browser acceptance tests pass against real PostgreSQL. Independent review and remote CI check next.
 
 **Authority:** [MASTER_PLAN](../01-planning/MASTER_PLAN.md), [TASKS](../03-development/TASKS.md), [ROADMAP](../03-development/ROADMAP.md), [ACCEPTANCE_CRITERIA](../04-quality/ACCEPTANCE_CRITERIA.md). Synthetic demonstration only. Tracking conventions and new identifiers are proposed for team review.
 
@@ -100,21 +100,21 @@ Do not change a task to READY until its dependencies and required approvals are 
 
 | Test | Status | Evidence |
 |---|---|---|
-| T01 | PASS (backend) | `tests/test_readiness.py::TestCapabilityGate` — unknown capability is never suitable |
-| T02 | PASS (backend) | `tests/test_readiness.py::TestReadinessForecast` — age + ETA, convergence to the prior |
-| T03 | PASS (backend) | `tests/test_ett.py` — ETT, no double counting, half-up rounding, no finite ETT without a backup |
-| T04 | PASS (backend) | `tests/test_coordination.py::test_twenty_concurrent_one_bundle` — 20 concurrent accepts, 1 hold, 19 capacity conflicts |
-| T05 | PASS (backend) | `tests/test_coordination.py::test_capacity_two_two_holds`, `test_missing_bundle_resource_no_partial` |
-| T06 | PASS (backend) | `tests/test_coordination.py::TestIdempotencyAndLateAccept`, `tests/test_lifecycle.py::TestHoldIdempotency` |
-| T07 | PASS (backend) | `tests/test_coordination.py::test_capacity_drop_flags_at_risk`, `tests/test_lifecycle.py::TestCapacityDropReconciliation` |
-| T08 | PASS (backend) | `tests/test_coordination.py::TestExpiryAndHandover`, `tests/test_lifecycle.py::TestHandoverConsumption` |
-| T09 | PASS (backend) | `feat/alternate-offers`: alternate offer created on timeout/reject, hospital accepts via `/accept-alternate-hospital`, crew confirms via `/accept-alternate` |
-| T10 | PASS (backend) | Forced safety diversion needs no hold (`test_safety_diversion_without_hold`); routine swap is P1 |
-| T11 | PASS (backend) | `feat/backend-snapshot-recovery`: `tests/test_snapshot_recovery.py` 4 tests; snapshot with next_sequence |
-| T12 | PASS (backend) | `tests/test_auth.py`, `tests/test_api_authorization.py` — role and object checks, scoped payloads |
-| T13 | PASS (backend) | `feat/fixture-routing`: RouteRepository with closure scenarios, NO_ROUTE exclusion code |
-| T14 | IN_PROGRESS | Frontend-backend integration complete; WebSocket + outbox + CSRF implemented; browser journey next |
-| T15 | NOT_APPLICABLE | Optional test, feature not enabled |
+| T01 | PASS | `tests/test_readiness.py::TestCapabilityGate`, `tests/test_fixture_ranking.py`, `apps/web/tests/t14-acceptance.spec.ts` (T01/T13 & ETT/exclusion browser tests) |
+| T02 | PASS | `tests/test_readiness.py::TestReadinessForecast` — age + ETA, convergence to prior, unknown missing/conflict |
+| T03 | PASS | `tests/test_ett.py` (7 tests), `apps/web/tests/t14-acceptance.spec.ts` (door/success/failure breakdown) |
+| T04 | PASS (PostgreSQL) | `tests/test_coordination.py::TestConcurrentAllocation::test_twenty_concurrent_one_bundle` — 20 concurrent accepts, 1 hold, 19 capacity conflicts |
+| T05 | PASS | `tests/test_coordination.py::TestConcurrentAllocation`, `apps/web/tests/t14-acceptance.spec.ts` (capacity conflict browser test) |
+| T06 | PASS | `tests/test_coordination.py::TestIdempotencyAndLateAccept`, `tests/test_lifecycle.py::TestRequestCreation`, `TestHoldIdempotency` |
+| T07 | PASS | `tests/test_coordination.py::TestCapacityDropRace`, `tests/test_lifecycle.py::TestCapacityDropReconciliation`, `apps/web/tests/t14-acceptance.spec.ts` (at-risk capacity drop) |
+| T08 | PASS | `tests/test_coordination.py::TestExpiryAndHandover`, `tests/test_lifecycle.py::TestHandoverConsumption`, `apps/web/tests/t14-acceptance.spec.ts` (hold renewal & UNRECONCILED handover) |
+| T09 | PASS | `tests/test_coordination.py::TestFallbackAndDiversion`, `apps/web/tests/t14-acceptance.spec.ts` (hospital rejection & 60s server timeout alternate offers) |
+| T10 | PASS (forced P0) | `tests/test_coordination.py::test_safety_diversion_without_hold`, `apps/web/tests/t14-acceptance.spec.ts` (safety diversion); P1 routine atomic swap NOT_APPLICABLE |
+| T11 | PASS (P0 snapshot/WS/poll) | `tests/test_snapshot_recovery.py` (7 tests), `apps/web/src/__tests__/useIncidentRecovery.test.tsx` (2 tests), `apps/web/tests/t14-acceptance.spec.ts` (offline WS recovery + polling fallback); P1 offline route cache NOT_APPLICABLE |
+| T12 | PASS | `tests/test_auth.py` (4 tests), `tests/test_api_authorization.py` (5 tests), `tests/test_snapshot_recovery.py`, `apps/web/tests/t14-acceptance.spec.ts` (role routes, CSRF, cross-facility denial) |
+| T13 | PASS (P0 fixture) | `tests/test_fixture_ranking.py::test_fixture_closure_and_missing_route_never_fabricate_eta`, `apps/web/tests/t14-acceptance.spec.ts`; P1 GraphHopper NOT_APPLICABLE |
+| T14 | PASS | `apps/web/tests/t14-acceptance.spec.ts` — 22/22 browser acceptance checks pass against fresh seeded PostgreSQL and live FastAPI |
+| T15 | NOT_APPLICABLE | Optional P1 reliability learning / simulator not enabled in P0 (`POST /simulation/run` returns 501) |
 
 T10 forced diversion and T13 fixture routing are P0; routine swap, real GraphHopper, full offline cache and T15 only apply if enabled. T11 snapshot/poll recovery required. Mark optional skipped tests NOT_APPLICABLE with disabled feature and reviewer evidence, never PASS. Required unrun tests block release. See [TESTING_STRATEGY](../04-quality/TESTING_STRATEGY.md).
 
@@ -155,3 +155,18 @@ Next task and owner:
 ## Autonomous launch addendum
 
 Original baseline: 47 documents. Autonomous execution adds seven files (54 total). Follow [EXECUTION_STATE](../07-ai-context/EXECUTION_STATE.md) for current work-package and submission URL state; no application completion inferred.
+
+## DEV-028 stabilization evidence
+
+The latest checkpoint supersedes the earlier application evidence above. Scope is the synthetic local P0 demonstration in [PR #13](https://github.com/TusharBhoir60/PranaRoute/pull/13). See the [execution checkpoint](../07-ai-context/EXECUTION_STATE.md#dev-028-browser-stabilization-checkpoint) for the starting state and reproduced failures.
+
+Verification uses these entry points. Required database and server settings are documented in the [local runbook](../03-development/ENVIRONMENT_SETUP.md) and [deployment verification](../05-operations/DEPLOYMENT_GUIDE.md#verification).
+
+| Check | Command |
+|---|---|
+| Backend lint and format | `ruff check app migrations scripts tests` and `ruff format --check app migrations scripts tests` from `backend/` |
+| Backend and real contention | `APP_ENV=test pytest tests/ -q --tb=short` with explicit local `TEST_DATABASE_URL` and `TEST_DATABASE_URL_SYNC` |
+| Initialization | `alembic upgrade head`, `python -m app.cli.seed` (twice) and `alembic current` on disposable local PostgreSQL |
+| Frontend | `npm run lint`, `npx tsc --noEmit`, `npx vitest run`, `npm run build` from `apps/web/` |
+| Browser | `npx playwright test` from `apps/web/` with a separately seeded local FastAPI and PostgreSQL, and fixture preview disabled |
+| Deployment config | `python3 deploy/check_config.py`, `docker compose config --quiet`, and `actionlint` |
