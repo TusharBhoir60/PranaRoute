@@ -55,7 +55,11 @@ async def logout(
     if token:
         await manager.close_session(token)
     response.delete_cookie(
-        settings.session_cookie_name, path="/", httponly=True, secure=secure_session_cookies()
+        settings.session_cookie_name,
+        path="/",
+        httponly=True,
+        secure=secure_session_cookies(),
+        samesite="lax",
     )
     clear_csrf_cookie(response)
     return {"message": "Logged out"}

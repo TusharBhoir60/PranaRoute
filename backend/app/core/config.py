@@ -9,6 +9,7 @@ assumptions from docs/02-design/ALGORITHM_DESIGN.md. They are not calibrated
 and must not be presented as clinical effectiveness.
 """
 
+import json
 import math
 from functools import lru_cache
 
@@ -133,8 +134,16 @@ class Settings(BaseSettings):
 
     @property
     def allowed_origins(self) -> list[str]:
-        """Parse comma-separated origins string to list."""
-        return [o.strip() for o in self.allowed_origins_raw.split(",") if o.strip()]
+        """Parse comma-separated or JSON-array origins string to list."""
+        raw = self.allowed_origins_raw.strip()
+        if raw.startswith("["):
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, list):
+                    return [str(o).strip() for o in parsed if str(o).strip()]
+            except json.JSONDecodeError:
+                pass
+        return [o.strip() for o in raw.split(",") if o.strip()]
 
     @field_validator("app_env")
     @classmethod

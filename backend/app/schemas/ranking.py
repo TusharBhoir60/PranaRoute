@@ -26,12 +26,15 @@ class RankedFacility(BaseModel):
     route_geometry_ref: str | None = None
     route_source: str
     route_observed_at: datetime
+    route_restriction_version: str | None = None
+    readiness_observed_at: datetime | None = None
+    readiness_source: str | None = None
     data_quality: str  # HIGH, MEDIUM, LOW, UNKNOWN
     p_arrival: float | None = None  # Admin/explanation only
     door_minutes: int
     success_minutes: int | None = None
     failure_minutes: int | None = None
-    ett_minutes: int | None = None
+    ett_minutes: float | None = None
     fallback_facility_id: UUID | None = None
     status: str  # PRIMARY, ALTERNATE, EXCLUDED
     exclusion_codes: list[str] = []
@@ -58,6 +61,7 @@ class RankResponse(BaseModel):
     ranked: list[RankedFacility]
     excluded: list[ExcludedFacility]
     computed_at: datetime
+    fallback: str | None = None
     model_config = ConfigDict(extra="forbid")
 
 

@@ -1,13 +1,15 @@
 """Readiness service for hospital capacity updates."""
 
+from datetime import timedelta
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import get_server_time_utc
-from app.core.errors import ForbiddenError
+from app.core.errors import ForbiddenError, InvalidInputError, NotFoundError, StaleVersionError
 from app.models.facility import (
+    ReadinessDisposition,
     ReadinessReport,
     ReadinessSource,
     ResourceCapacity,
@@ -41,16 +43,50 @@ class ReadinessService:
         if actor.facility_id != facility_id:
             raise ForbiddenError("Cannot report for other facility")
 
-        # Check for duplicate source_event_id
+        if not data.simulated:
+            raise InvalidInputError("Only synthetic observations are supported")
+
+        # Serialize before validating source revisions, reading counts or replaying a report.
+        capacities = await self.coord_repo.lock_capacities_for_bundle(
+            facility_id, [data.resource_type]
+        )
+        if not capacities:
+            raise NotFoundError("Resource is not configured for this facility")
+        capacity = capacities[0]
         existing = await self.session.execute(
             select(ReadinessReport).where(ReadinessReport.source_event_id == data.source_event_id)
         )
-        if existing.scalar_one_or_none():
+        duplicate = existing.scalar_one_or_none()
+        if duplicate:
+            if (
+                duplicate.facility_id != facility_id
+                or duplicate.resource_type != data.resource_type
+            ):
+                raise InvalidInputError("Source event ID belongs to other coordination")
             return ReadinessReportResponse(
-                id=existing.scalar_one().id,
-                disposition="IGNORED",
+                id=duplicate.id,
+                disposition=duplicate.disposition.value,
                 message="Duplicate source event ID",
             )
+        if (
+            data.expected_capacity_version is not None
+            and capacity.version != data.expected_capacity_version
+        ):
+            raise StaleVersionError("Capacity version mismatch")
+
+        server_time = await get_server_time_utc(self.session)
+        previous = await self.facility_repo.get_latest_readiness(facility_id, data.resource_type)
+        if data.observed_at is None:
+            disposition = ReadinessDisposition.IGNORED
+        elif data.observed_at > server_time + timedelta(minutes=2):
+            disposition = ReadinessDisposition.REJECTED
+        elif previous and (
+            data.source_version <= previous.source_version
+            or data.observed_at < previous.observed_at
+        ):
+            disposition = ReadinessDisposition.CONFLICT
+        else:
+            disposition = ReadinessDisposition.ACCEPTED
 
         # Submit report
         report = await self.facility_repo.submit_readiness_report(
@@ -65,29 +101,29 @@ class ReadinessService:
             simulated=data.simulated,
             reporting_actor=f"staff:{actor.id}",
         )
+        report.disposition = disposition
 
         # Update capacity if count provided
-        if data.count is not None:
-            await self.facility_repo.update_capacity_from_report(
-                facility_id=facility_id,
-                resource_type=data.resource_type,
-                staffed_free_count=data.count,
-                operational_status=data.operational_status,
-                report_id=report.id,
-            )
+        accepted_count = disposition == ReadinessDisposition.ACCEPTED and data.count is not None
+        if accepted_count:
+            capacity.staffed_free_count = data.count
+            capacity.operational_status = data.operational_status
+            capacity.observed_at = data.observed_at
+            capacity.report_id = report.id
+            capacity.version += 1
 
         # The confirmed count is committed before the reconciliation: a
         # capacity writer must never hold the capacity lock while it locks an
         # incident (documented lock protocol).
         await self.session.commit()
 
-        if data.count is not None:
+        if accepted_count:
             await self._reconcile_capacity_drop(facility_id, data.resource_type)
 
         return ReadinessReportResponse(
             id=report.id,
-            disposition="ACCEPTED",
-            message="Readiness report accepted",
+            disposition=disposition.value,
+            message=f"Readiness report {disposition.value.lower()}",
         )
 
     async def _reconcile_capacity_drop(self, facility_id: UUID, resource_type: str) -> None:

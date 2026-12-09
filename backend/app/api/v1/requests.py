@@ -9,7 +9,8 @@ from app.api.v1.guards import require_csrf_protection, require_object_permission
 from app.core.auth import get_current_user_id
 from app.core.database import get_db
 from app.core.errors import ForbiddenError
-from app.models.user import User
+from app.models.coordination import Request as HospitalRequest
+from app.models.user import User, UserRole
 from app.repositories.base import BaseRepository
 from app.schemas.request import (
     AlternateOfferAcceptRequest,
@@ -33,7 +34,7 @@ async def get_current_user(
     user_id = get_current_user_id(request)
     user_repo = BaseRepository(User, db)
     user = await user_repo.get(user_id)
-    if not user:
+    if not user or not user.active:
         raise HTTPException(status_code=401, detail="User not found")
     return user
 
@@ -59,6 +60,8 @@ async def create_request(
     _csrf: None = Depends(require_csrf_protection),
 ):
     """Create a hospital request for an incident."""
+    if current_user.role not in (UserRole.CREW, UserRole.DISPATCH):
+        raise ForbiddenError("Operational role required")
     check_permission(current_user, "incident:request")
     await require_object_permission(db, current_user, "incident:request", "incident", incident_id)
 
@@ -78,6 +81,8 @@ async def accept_request(
     _csrf: None = Depends(require_csrf_protection),
 ):
     """Accept request (hospital)."""
+    if current_user.role != UserRole.HOSPITAL:
+        raise ForbiddenError("Operational role required")
     check_permission(current_user, "request:accept")
     await require_object_permission(db, current_user, "request:accept", "request", request_id)
 
@@ -97,6 +102,8 @@ async def reject_request(
     _csrf: None = Depends(require_csrf_protection),
 ):
     """Reject request (hospital)."""
+    if current_user.role != UserRole.HOSPITAL:
+        raise ForbiddenError("Operational role required")
     check_permission(current_user, "request:reject")
     await require_object_permission(db, current_user, "request:reject", "request", request_id)
 
@@ -120,9 +127,14 @@ async def accept_alternate_offer(
     Converts the alternate offer to a selected request, creates a hold,
     and updates the destination revision. Only the crew can accept.
     """
+    if current_user.role != UserRole.CREW:
+        raise ForbiddenError("Only the assigned crew can accept an alternate destination")
     check_permission(current_user, "incident:destination")
+    offer = await db.get(HospitalRequest, request_id)
+    if not offer:
+        raise HTTPException(status_code=404, detail="Offer not found")
     await require_object_permission(
-        db, current_user, "incident:destination", "incident", request_id
+        db, current_user, "incident:destination", "incident", offer.incident_id
     )
 
     service = CoordinationService(db)
@@ -142,10 +154,11 @@ async def hospital_accept_alternate_offer(
 ):
     """Hospital accepts alternate offer.
 
-    Converts the alternate offer to a selected request (ACCEPTED_HELD).
-    The crew must still confirm the destination change.
-    Only the hospital at the alternate facility can accept.
+    Records a conditional ACCEPTED_OFFER. A separate crew decision and
+    successful capacity transaction are required to create a hold.
     """
+    if current_user.role != UserRole.HOSPITAL:
+        raise ForbiddenError("Operational role required")
     check_permission(current_user, "request:accept")
     await require_object_permission(db, current_user, "request:accept", "request", request_id)
 
@@ -170,6 +183,8 @@ async def hospital_reject_alternate_offer(
 
     Only the hospital at the alternate facility can reject.
     """
+    if current_user.role != UserRole.HOSPITAL:
+        raise ForbiddenError("Operational role required")
     check_permission(current_user, "request:reject")
     await require_object_permission(db, current_user, "request:reject", "request", request_id)
 

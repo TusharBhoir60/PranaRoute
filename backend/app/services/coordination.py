@@ -7,6 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import get_server_time_utc
@@ -14,13 +15,14 @@ from app.core.config import settings
 from app.core.errors import (
     CapacityConflictError,
     HoldExpiredError,
+    InvalidInputError,
     InvalidTransitionError,
     NotFoundError,
     RequestExpiredError,
     StaleVersionError,
 )
 from app.models.coordination import Hold, HoldState, Request, RequestKind, RequestState
-from app.models.incident import Incident, IncidentState
+from app.models.incident import Incident, IncidentState, RankSnapshot
 from app.models.user import User
 from app.repositories.coordination import CoordinationRepository
 from app.repositories.events import EventRepository
@@ -47,7 +49,8 @@ class CoordinationService:
         self.event_repo = EventRepository(session)
         self.facility_repo = FacilityRepository(session)
 
-    def _hash_request(self, data: BaseModel | dict[str, Any]) -> str:
+    @staticmethod
+    def hash_request(data: BaseModel | dict[str, Any]) -> str:
         """Create a stable hash of the request payload for idempotency.
 
         `model_dump(mode="json")` is required: the plain mode returns UUID and
@@ -64,8 +67,12 @@ class CoordinationService:
         idempotency_key: str,
     ) -> Request:
         """Create a hospital request for an incident."""
-        # Check idempotency
-        request_hash = self._hash_request(data)
+
+        incident = await self.incident_repo.lock_incident(incident_id)
+        if not incident:
+            raise NotFoundError("Incident not found")
+
+        request_hash = self.hash_request(data)
         existing = await self.coord_repo.check_idempotency(
             actor_id=actor.id,
             operation="create_request",
@@ -74,15 +81,7 @@ class CoordinationService:
             request_hash=request_hash,
         )
         if existing:
-            # Return stored result
-            request = await self.coord_repo.get_request(UUID(existing["request_id"]))
-            if request:
-                return request
-
-        # Lock incident
-        incident = await self.incident_repo.lock_incident(incident_id)
-        if not incident:
-            raise NotFoundError("Incident not found")
+            return await self.coord_repo.get_request(UUID(existing["request_id"]))
 
         # Check version
         if incident.state_version != data.expected_state_version:
@@ -91,34 +90,31 @@ class CoordinationService:
         if incident.destination_revision != data.expected_destination_revision:
             raise StaleVersionError("Destination revision mismatch")
 
-        # Check no existing pending request
-        existing_pending = await self.coord_repo.get_pending_request_for_incident(incident_id)
-        if existing_pending:
-            raise InvalidTransitionError("Incident already has a pending request")
+        if incident.destination_facility_id != data.facility_id:
+            raise InvalidTransitionError("Request must match the selected destination")
+        if incident.state not in (IncidentState.CREATED, IncidentState.EN_ROUTE):
+            raise InvalidTransitionError("Cannot request resources in current state")
 
-        # Get rank snapshot for bundle
-        from app.models.incident import RankSnapshot
+        server_time = await get_server_time_utc(self.session)
+        pending = await self.coord_repo.get_pending_request_for_incident(incident_id)
+        if pending and pending.expires_at > server_time:
+            raise InvalidTransitionError("Incident already has a pending request")
+        if pending:
+            await self._close_request(incident, pending, RequestState.TIMED_OUT)
 
         rank_snapshot = await self.session.get(RankSnapshot, data.rank_snapshot_id)
         if not rank_snapshot or rank_snapshot.incident_id != incident_id:
             raise NotFoundError("Rank snapshot not found")
+        if rank_snapshot.destination_revision not in (
+            incident.destination_revision,
+            incident.destination_revision - 1,
+        ):
+            raise StaleVersionError("Rank snapshot is from an obsolete destination")
+        self._hold_duration(rank_snapshot, data.facility_id)
 
-        # Derive bundle from ranked facility
-        ranked = rank_snapshot.ranked
-        selected = None
-        for r in ranked:
-            if r["facility_id"] == str(data.facility_id):
-                selected = r
-                break
-
-        if not selected:
-            raise NotFoundError("Facility not in rank snapshot")
-
-        # Build bundle from pathway
-        bundle = await self._build_bundle_for_facility(data.facility_id, incident)
-
-        # Calculate expiry
-        server_time = await get_server_time_utc(self.session)
+        bundle = self._resource_bundle(incident)
+        if not bundle:
+            raise InvalidTransitionError("No resource bundle for this pathway")
         expires_at = server_time + timedelta(seconds=settings.request_timeout_seconds)
 
         # Create request
@@ -167,7 +163,8 @@ class CoordinationService:
         idempotency_key: str,
     ) -> dict[str, Any]:
         """Accept request (hospital) - atomic allocation."""
-        request_hash = self._hash_request(data)
+        request, incident = await self._lock_request_and_incident(request_id)
+        request_hash = self.hash_request(data)
         existing = await self.coord_repo.check_idempotency(
             actor_id=actor.id,
             operation="accept_request",
@@ -178,110 +175,65 @@ class CoordinationService:
         if existing:
             return existing
 
-        # Lock order (documented protocol): incident -> request -> capacity.
-        # The request is read first to learn the incident, then both rows are
-        # locked in that order.
-        request = await self.coord_repo.get_request(request_id)
-        if not request:
-            raise NotFoundError("Request not found")
-
-        incident = await self.incident_repo.lock_incident(request.incident_id)
-        if not incident:
-            raise NotFoundError("Incident not found")
-
-        request = await self.coord_repo.lock_request(request_id)
-        if not request:
-            raise NotFoundError("Request not found")
+        if (
+            request.kind != RequestKind.SELECTED
+            or request.facility_id != incident.destination_facility_id
+        ):
+            raise InvalidTransitionError("Only the current selected request can create a hold")
 
         # Check version
         if request.version != data.expected_request_version:
             raise StaleVersionError()
 
-        if request.destination_revision != data.expected_destination_revision:
+        if (
+            request.destination_revision != data.expected_destination_revision
+            or request.destination_revision != incident.destination_revision
+        ):
             raise StaleVersionError("Destination revision mismatch")
 
         # Check request state
         if request.state != RequestState.PENDING:
             raise InvalidTransitionError("Request not pending")
+        if request.bundle != self._resource_bundle(incident):
+            raise InvalidTransitionError("Request resource bundle is obsolete")
 
-        # Check expiry
-        server_time = await get_server_time_utc(self.session)
-        if server_time >= request.expires_at:
-            # Mark as expired
-            await self.coord_repo.update_request_state(request, RequestState.TIMED_OUT)
-            await self.session.commit()
-            # Create alternate offer for next best facility (T09) - best effort, don't fail the timeout
-            try:
-                await self.create_alternate_offer(
-                    incident_id=incident.id,
-                    rejected_facility_id=request.facility_id,
-                    actor=actor,
-                )
-            except Exception:
-                pass  # Alternate offer creation is best-effort
-            raise RequestExpiredError()
-
-        # Check incident state allows acceptance
         if incident.state not in (IncidentState.EN_ROUTE, IncidentState.ARRIVED):
             raise InvalidTransitionError("Incident not in valid state for acceptance")
 
-        # Check no active hold for this incident. Every hold is created while
-        # the incident row is locked, so this read is already serialized.
-        active_hold = await self.coord_repo.get_active_hold_for_incident(incident.id)
-        if active_hold:
-            raise InvalidTransitionError("Incident already has an active hold")
-
-        # Lock capacity rows for bundle (deterministic order)
-        await self.coord_repo.lock_capacities_for_bundle(
-            request.facility_id, list(request.bundle.keys())
-        )
-
-        # Re-check server time after lock waits
         server_time = await get_server_time_utc(self.session)
         if server_time >= request.expires_at:
-            await self.coord_repo.update_request_state(request, RequestState.TIMED_OUT)
+            await self._close_request(incident, request, RequestState.TIMED_OUT, advance=True)
             await self.session.commit()
             raise RequestExpiredError()
 
-        # Check bundle availability
-        bundle_available = await self.coord_repo.check_bundle_available(
-            request.facility_id, request.bundle, server_time
-        )
+        hold = await self._clear_expired_hold(incident)
+        if hold:
+            raise InvalidTransitionError("Incident already has an active hold")
 
-        if not bundle_available:
-            # Capacity conflict
-            await self.coord_repo.update_request_state(
-                request, RequestState.CAPACITY_CONFLICT, reason_code="CAPACITY_CONFLICT"
+        rank_snapshot = (
+            await self.session.get(RankSnapshot, request.rank_snapshot_id)
+            if request.rank_snapshot_id
+            else None
+        )
+        hold_duration = self._hold_duration(rank_snapshot, request.facility_id)
+        await self.coord_repo.lock_capacities_for_bundle(request.facility_id, list(request.bundle))
+
+        # Capture server time after blocking capacity locks; through commit, the incident remains locked.
+        server_time = await get_server_time_utc(self.session)
+        if server_time >= request.expires_at:
+            await self._close_request(incident, request, RequestState.TIMED_OUT, advance=True)
+            await self.session.commit()
+            raise RequestExpiredError()
+
+        if not await self.coord_repo.check_bundle_available(
+            request.facility_id, request.bundle, server_time
+        ):
+            await self._close_request(
+                incident, request, RequestState.CAPACITY_CONFLICT, advance=True
             )
             await self.session.commit()
-            # Create alternate offer for next best facility (T09) - best effort, don't fail the conflict
-            try:
-                await self.create_alternate_offer(
-                    incident_id=incident.id,
-                    rejected_facility_id=request.facility_id,
-                    actor=actor,
-                )
-            except Exception:
-                pass  # Alternate offer creation is best-effort
             raise CapacityConflictError()
 
-        # Calculate hold expiry using route ETA from rank snapshot
-        from app.models.incident import RankSnapshot
-
-        rank_snapshot = await self.session.get(RankSnapshot, request.rank_snapshot_id)
-        eta_minutes = 15  # Default fallback
-        if rank_snapshot:
-            for r in rank_snapshot.ranked:
-                if r["facility_id"] == str(request.facility_id):
-                    eta_minutes = r.get("travel_minutes", 15)
-                    break
-
-        hold_min_seconds = max(
-            settings.hold_initial_min_seconds,
-            eta_minutes * 60 + settings.hold_eta_buffer_seconds,
-        )
-        hold_max_seconds = settings.hold_max_seconds
-        hold_duration = min(hold_min_seconds, hold_max_seconds)
         expires_at = server_time + timedelta(seconds=hold_duration)
 
         # Create hold (allocations are recorded atomically with the hold)
@@ -348,201 +300,156 @@ class CoordinationService:
     async def reject_request(
         self,
         request_id: UUID,
-        data: RequestRejectRequest,
+        data: RequestRejectRequest | AlternateOfferHospitalRejectRequest,
         actor: User,
         idempotency_key: str,
+        *,
+        expected_kind: RequestKind = RequestKind.SELECTED,
     ) -> Request:
-        """Reject request (hospital)."""
-        request_hash = self._hash_request(data)
+        request, incident = await self._lock_request_and_incident(request_id)
+        request_hash = self.hash_request(data)
+        operation = f"reject_{expected_kind.value.lower()}_request"
         existing = await self.coord_repo.check_idempotency(
             actor_id=actor.id,
-            operation="reject_request",
+            operation=operation,
             target_key=str(request_id),
             key=idempotency_key,
             request_hash=request_hash,
         )
         if existing:
-            request = await self.coord_repo.get_request(UUID(existing["request_id"]))
             return request
-
-        # Lock order (documented protocol): incident -> request -> capacity.
-        request = await self.coord_repo.get_request(request_id)
-        if not request:
-            raise NotFoundError("Request not found")
-
-        incident = await self.incident_repo.lock_incident(request.incident_id)
-        if not incident:
-            raise NotFoundError("Incident not found")
-
-        request = await self.coord_repo.lock_request(request_id)
-        if not request:
-            raise NotFoundError("Request not found")
-
-        if request.version != data.expected_request_version:
+        if request.kind != expected_kind or request.state != RequestState.PENDING:
+            raise InvalidTransitionError("Request not pending in this queue")
+        if request.version != data.expected_request_version or (
+            request.destination_revision != data.expected_destination_revision
+            or request.destination_revision != incident.destination_revision
+        ):
             raise StaleVersionError()
-
-        if request.destination_revision != data.expected_destination_revision:
-            raise StaleVersionError("Destination revision mismatch")
-
-        if request.state != RequestState.PENDING:
-            raise InvalidTransitionError("Request not pending")
-
         server_time = await get_server_time_utc(self.session)
         if server_time >= request.expires_at:
-            await self.coord_repo.update_request_state(request, RequestState.TIMED_OUT)
+            await self._close_request(incident, request, RequestState.TIMED_OUT, advance=True)
             await self.session.commit()
             raise RequestExpiredError()
 
-        await self.coord_repo.update_request_state(
-            request, RequestState.REJECTED, reason_code=data.reason, response_actor=str(actor.id)
+        await self._close_request(
+            incident, request, RequestState.REJECTED, reason=data.reason, actor=actor, advance=True
         )
-
-        incident.state_version += 1
-        incident.version += 1
-        await self.incident_repo.add_event(
-            incident_id=incident.id,
-            event_type="request.closed",
-            state_version=incident.state_version,
-            payload={
-                "request_id": str(request.id),
-                "state": "REJECTED",
-                "reason": data.reason,
-            },
-        )
-
-        # Create alternate offer for next best facility (T09) - best effort
-        try:
-            await self.create_alternate_offer(
-                incident_id=incident.id,
-                rejected_facility_id=request.facility_id,
-                actor=actor,
-            )
-        except Exception:
-            pass  # Alternate offer creation is best-effort
-
         await self.coord_repo.store_idempotency(
             actor_id=actor.id,
-            operation="reject_request",
+            operation=operation,
             target_key=str(request_id),
             key=idempotency_key,
             request_hash=request_hash,
             result_code="REJECTED",
-            response={"request_id": str(request.id)},
+            response={"request_id": str(request_id)},
             expires_at=server_time + timedelta(hours=24),
         )
-
         await self.session.commit()
         return request
 
-    async def create_alternate_offer(
+    async def _close_request(
         self,
-        incident_id: UUID,
-        rejected_facility_id: UUID,
-        actor: User,
-    ) -> Request | None:
-        """Create an alternate offer for the next best facility.
+        incident: Incident,
+        request: Request,
+        state: RequestState,
+        *,
+        reason: str | None = None,
+        actor: User | None = None,
+        advance: bool = False,
+    ) -> None:
+        await self.coord_repo.update_request_state(
+            request,
+            state,
+            reason_code=reason or state.value,
+            response_actor=str(actor.id) if actor else None,
+        )
+        incident.state_version += 1
+        incident.version += 1
+        await self.incident_repo.add_event(
+            incident.id,
+            "request.closed",
+            incident.state_version,
+            {"request_id": str(request.id), "state": state.value},
+        )
+        if advance:
+            await self.create_alternate_offer(incident)
 
-        Called when a selected request is rejected or times out.
-        The alternate offer is conditional (ACCEPTED_OFFER) and does NOT
-        change the crew's destination revision until explicitly accepted.
-        """
-        # Lock incident
-        incident = await self.incident_repo.lock_incident(incident_id)
-        if not incident:
-            raise NotFoundError("Incident not found")
-
-        # Check no existing pending request
-        existing_pending = await self.coord_repo.get_pending_request_for_incident(incident_id)
-        if existing_pending:
-            return None  # Another request already in progress
-
-        # Check no active hold
-        active_hold = await self.coord_repo.get_active_hold_for_incident(incident_id)
-        if active_hold:
-            return None  # Already has a hold
-
-        # Get clinical payload for pathway
+    async def create_alternate_offer(self, incident: Incident) -> Request | None:
+        """Ask an untried facility; only its reply can create a conditional offer."""
+        if incident.state not in (IncidentState.CREATED, IncidentState.EN_ROUTE):
+            return None
+        if await self.coord_repo.get_pending_request_for_incident(incident.id):
+            return None
         if not incident.clinical_payload:
             return None
 
-        # Build bundle for the pathway (same as selected request)
-        bundle = await self._build_bundle_for_facility(rejected_facility_id, incident)
-
-        # Rank hospitals to find next best alternate
+        from app.schemas.ranking import RankRequest
         from app.services.ranking import RankingService
 
-        ranking_service = RankingService(self.session)
-        from app.schemas.ranking import RankRequest
-
-        rank_request = RankRequest(
-            expected_state_version=incident.state_version,
-            location_ref=incident.location_ref,
+        bundle = self._resource_bundle(incident)
+        if not bundle:
+            return None
+        attempted = set(
+            await self.session.scalars(
+                select(Request.facility_id).where(
+                    Request.incident_id == incident.id,
+                    Request.destination_revision == incident.destination_revision,
+                )
+            )
         )
+        attempted.add(incident.destination_facility_id)
+        server_time = await get_server_time_utc(self.session)
 
-        alternate = await ranking_service.get_next_alternate(
-            incident_id, rejected_facility_id, rank_request, actor
+        ranking = await RankingService(self.session).rank_hospitals(
+            incident.id,
+            RankRequest(
+                expected_state_version=incident.state_version, location_ref=incident.location_ref
+            ),
+            commit=False,
         )
+        alternate = None
+        for candidate in ranking.ranked:
+            if candidate.facility_id in attempted:
+                continue
+            if (
+                candidate.travel_minutes * 60 + settings.hold_eta_buffer_seconds
+                > settings.hold_max_seconds
+            ):
+                continue
+            if await self.coord_repo.check_bundle_available(
+                candidate.facility_id, bundle, server_time
+            ):
+                alternate = candidate
+                break
 
         if not alternate:
-            return None  # No alternate facility available
-
-        alternate_facility, route, ranked_facility = alternate
-
-        # Check capacity availability for the alternate
-        server_time = await get_server_time_utc(self.session)
-        await self.coord_repo.lock_capacities_for_bundle(alternate_facility.id, list(bundle.keys()))
-
-        # Re-check server time after lock waits
-        server_time = await get_server_time_utc(self.session)
-
-        bundle_available = await self.coord_repo.check_bundle_available(
-            alternate_facility.id, bundle, server_time
-        )
-
-        if not bundle_available:
-            return None  # No capacity for alternate
-
-        # Create alternate offer request
-        # Offer expires in a shorter window than selected request
-        offer_expires_at = server_time + timedelta(
-            seconds=min(300, settings.request_timeout_seconds)
-        )
+            await self.incident_repo.add_event(
+                incident.id,
+                "coordination.manual_required",
+                incident.state_version,
+                {},
+            )
+            return None
 
         request = await self.coord_repo.create_request(
-            incident_id=incident_id,
-            facility_id=alternate_facility.id,
+            incident_id=incident.id,
+            facility_id=alternate.facility_id,
             destination_revision=incident.destination_revision,
             kind=RequestKind.ALTERNATE,
             bundle=bundle,
-            expires_at=offer_expires_at,
+            expires_at=server_time + timedelta(seconds=settings.request_timeout_seconds),
+            rank_snapshot_id=ranking.rank_snapshot_id,
         )
-        request.offer_expires_at = offer_expires_at
-        request.state = RequestState.ACCEPTED_OFFER
-        request.responded_at = server_time
-        request.response_actor = str(actor.id)
-
-        # Note: Bundle allocations are NOT recorded for alternate offers.
-        # They are only recorded when the offer is accepted and a Hold is created.
-        # The bundle is stored in the request for reference.
-
-        # Update incident version
-        incident.state_version += 1
-        incident.version += 1
-
-        # Add event
         await self.incident_repo.add_event(
-            incident_id=incident.id,
-            event_type="request.created",
-            state_version=incident.state_version,
-            payload={
+            incident.id,
+            "request.created",
+            incident.state_version,
+            {
                 "request_id": str(request.id),
-                "facility_id": str(alternate_facility.id),
-                "kind": "ALTERNATE",
-                "offer_expires_at": offer_expires_at.isoformat(),
+                "facility_id": str(request.facility_id),
+                "kind": request.kind.value,
             },
         )
-
-        await self.session.commit()
         return request
 
     async def accept_alternate_offer(
@@ -558,7 +465,8 @@ class CoordinationService:
         and updates the destination. The destination revision is incremented.
         """
 
-        request_hash = self._hash_request(data)
+        request, incident = await self._lock_request_and_incident(request_id)
+        request_hash = self.hash_request(data)
         existing = await self.coord_repo.check_idempotency(
             actor_id=actor.id,
             operation="accept_alternate_offer",
@@ -568,90 +476,40 @@ class CoordinationService:
         )
         if existing:
             return existing
-
-        # Lock order: incident -> request -> capacity
-        request = await self.coord_repo.get_request(request_id)
-        if not request:
-            raise NotFoundError("Request not found")
-
-        if request.kind != RequestKind.ALTERNATE:
-            raise InvalidTransitionError("Not an alternate offer")
-
-        if request.state != RequestState.ACCEPTED_OFFER:
-            raise InvalidTransitionError("Offer not in accepted state")
-
-        incident = await self.incident_repo.lock_incident(request.incident_id)
-        if not incident:
-            raise NotFoundError("Incident not found")
-
-        request = await self.coord_repo.lock_request(request_id)
-        if not request:
-            raise NotFoundError("Request not found")
-
-        if request.version != data.expected_request_version:
+        if request.kind != RequestKind.ALTERNATE or request.state != RequestState.ACCEPTED_OFFER:
+            raise InvalidTransitionError("The alternate hospital has not confirmed this offer")
+        if request.bundle != self._resource_bundle(incident):
+            raise InvalidTransitionError("Request resource bundle is obsolete")
+        if request.version != data.expected_request_version or (
+            request.destination_revision != data.expected_destination_revision
+            or request.destination_revision != incident.destination_revision
+        ):
             raise StaleVersionError()
-
-        if request.destination_revision != data.expected_destination_revision:
-            raise StaleVersionError("Destination revision mismatch")
-
-        # Check offer hasn't expired
-        server_time = await get_server_time_utc(self.session)
-        if request.offer_expires_at and server_time >= request.offer_expires_at:
-            await self.coord_repo.update_request_state(request, RequestState.TIMED_OUT)
-            await self.session.commit()
-            raise RequestExpiredError()
-
-        # Check incident state allows acceptance
-        if incident.state not in (IncidentState.EN_ROUTE, IncidentState.ARRIVED):
-            raise InvalidTransitionError("Incident not in valid state for acceptance")
-
-        # Check no active hold for this incident
-        active_hold = await self.coord_repo.get_active_hold_for_incident(incident.id)
-        if active_hold:
+        if incident.state != IncidentState.EN_ROUTE:
+            raise InvalidTransitionError("Incident not in valid state for alternate conversion")
+        if await self._clear_expired_hold(incident):
             raise InvalidTransitionError("Incident already has an active hold")
 
-        # Lock capacity rows for bundle (deterministic order)
-        await self.coord_repo.lock_capacities_for_bundle(
-            request.facility_id, list(request.bundle.keys())
+        rank_snapshot = (
+            await self.session.get(RankSnapshot, request.rank_snapshot_id)
+            if request.rank_snapshot_id
+            else None
         )
-
-        # Re-check server time after lock waits
+        hold_duration = self._hold_duration(rank_snapshot, request.facility_id)
+        await self.coord_repo.lock_capacities_for_bundle(request.facility_id, list(request.bundle))
         server_time = await get_server_time_utc(self.session)
-        if request.offer_expires_at and server_time >= request.offer_expires_at:
-            await self.coord_repo.update_request_state(request, RequestState.TIMED_OUT)
+        if not request.offer_expires_at or server_time >= request.offer_expires_at:
+            await self._close_request(incident, request, RequestState.TIMED_OUT, advance=True)
             await self.session.commit()
             raise RequestExpiredError()
-
-        # Check bundle availability
-        bundle_available = await self.coord_repo.check_bundle_available(
+        if not await self.coord_repo.check_bundle_available(
             request.facility_id, request.bundle, server_time
-        )
-
-        if not bundle_available:
-            # Capacity conflict - offer fails, old destination remains
-            await self.coord_repo.update_request_state(
-                request, RequestState.CAPACITY_CONFLICT, reason_code="CAPACITY_CONFLICT"
+        ):
+            await self._close_request(
+                incident, request, RequestState.CAPACITY_CONFLICT, advance=True
             )
             await self.session.commit()
             raise CapacityConflictError()
-
-        # Calculate hold expiry using route ETA from rank snapshot
-        from app.models.incident import RankSnapshot
-
-        rank_snapshot = await self.session.get(RankSnapshot, request.rank_snapshot_id)
-        eta_minutes = 15  # Default fallback
-        if rank_snapshot:
-            for r in rank_snapshot.ranked:
-                if r["facility_id"] == str(request.facility_id):
-                    eta_minutes = r.get("travel_minutes", 15)
-                    break
-
-        hold_min_seconds = max(
-            settings.hold_initial_min_seconds,
-            eta_minutes * 60 + settings.hold_eta_buffer_seconds,
-        )
-        hold_max_seconds = settings.hold_max_seconds
-        hold_duration = min(hold_min_seconds, hold_max_seconds)
         expires_at = server_time + timedelta(seconds=hold_duration)
 
         # Create hold (allocations are recorded atomically with the hold)
@@ -665,14 +523,13 @@ class CoordinationService:
         # Record bundle allocations (all-or-nothing; no physical count change yet)
         await self.coord_repo.allocate_bundle(hold, request.bundle)
 
-        # Update request state to ACCEPTED_HELD (now a confirmed hold)
+        incident.destination_facility_id = request.facility_id
+        incident.destination_revision += 1
+        request.kind = RequestKind.SELECTED
+        request.destination_revision = incident.destination_revision
         await self.coord_repo.update_request_state(
             request, RequestState.ACCEPTED_HELD, response_actor=str(actor.id)
         )
-
-        # Update incident destination and revision
-        incident.destination_facility_id = request.facility_id
-        incident.destination_revision += 1
         incident.state_version += 1
         incident.version += 1
 
@@ -736,13 +593,9 @@ class CoordinationService:
         actor: User,
         idempotency_key: str,
     ) -> Request:
-        """Hospital accepts an alternate offer.
-
-        This converts the alternate offer to a selected request, but does NOT
-        create a hold yet. The crew must still confirm the destination change.
-        The hold will be created when the crew confirms the destination.
-        """
-        request_hash = self._hash_request(data)
+        """Mark a pending alternate as a conditional offer without allocating."""
+        request, incident = await self._lock_request_and_incident(request_id)
+        request_hash = self.hash_request(data)
         existing = await self.coord_repo.check_idempotency(
             actor_id=actor.id,
             operation="hospital_accept_alternate_offer",
@@ -751,82 +604,34 @@ class CoordinationService:
             request_hash=request_hash,
         )
         if existing:
-            req = await self.coord_repo.get_request(UUID(existing["request_id"]))
-            if req:
-                return req
-
-        # Lock order: incident -> request
-        request = await self.coord_repo.get_request(request_id)
-        if not request:
-            raise NotFoundError("Request not found")
-
-        if request.kind != RequestKind.ALTERNATE:
-            raise InvalidTransitionError("Not an alternate offer")
-
-        if request.state != RequestState.ACCEPTED_OFFER:
-            raise InvalidTransitionError("Offer not in accepted state")
-
-        incident = await self.incident_repo.lock_incident(request.incident_id)
-        if not incident:
-            raise NotFoundError("Incident not found")
-
-        request = await self.coord_repo.lock_request(request_id)
-        if not request:
-            raise NotFoundError("Request not found")
-
-        if request.version != data.expected_request_version:
+            return request
+        if request.kind != RequestKind.ALTERNATE or request.state != RequestState.PENDING:
+            raise InvalidTransitionError("Alternate request is not pending")
+        if request.version != data.expected_request_version or (
+            request.destination_revision != data.expected_destination_revision
+            or request.destination_revision != incident.destination_revision
+        ):
             raise StaleVersionError()
+        if incident.state not in (IncidentState.CREATED, IncidentState.EN_ROUTE):
+            raise InvalidTransitionError("Incident not in valid state for an offer")
 
-        if request.destination_revision != data.expected_destination_revision:
-            raise StaleVersionError("Destination revision mismatch")
-
-        # Check offer hasn't expired
         server_time = await get_server_time_utc(self.session)
-        if request.offer_expires_at and server_time >= request.offer_expires_at:
-            await self.coord_repo.update_request_state(request, RequestState.TIMED_OUT)
+        if server_time >= request.expires_at:
+            await self._close_request(incident, request, RequestState.TIMED_OUT, advance=True)
             await self.session.commit()
             raise RequestExpiredError()
-
-        # Check incident state allows acceptance
-        if incident.state not in (IncidentState.EN_ROUTE, IncidentState.ARRIVED):
-            raise InvalidTransitionError("Incident not in valid state for acceptance")
-
-        # Check no active hold for this incident
-        active_hold = await self.coord_repo.get_active_hold_for_incident(incident.id)
-        if active_hold:
-            raise InvalidTransitionError("Incident already has an active hold")
-
-        # Update request state to ACCEPTED_HELD (hospital has accepted, now pending crew confirmation)
-        await self.coord_repo.update_request_state(
-            request, RequestState.ACCEPTED_HELD, response_actor=str(actor.id)
-        )
-
-        incident.state_version += 1
-        incident.version += 1
-
-        await self.incident_repo.add_event(
-            incident_id=incident.id,
-            event_type="request.closed",
-            state_version=incident.state_version,
-            payload={
-                "request_id": str(request.id),
-                "state": "ACCEPTED_HELD",
-                "offer_conversion": True,
-                "accepted_by": "hospital",
-            },
-        )
-
+        request.offer_expires_at = server_time + timedelta(seconds=settings.request_timeout_seconds)
+        await self._close_request(incident, request, RequestState.ACCEPTED_OFFER, actor=actor)
         await self.coord_repo.store_idempotency(
             actor_id=actor.id,
             operation="hospital_accept_alternate_offer",
             target_key=str(request_id),
             key=idempotency_key,
             request_hash=request_hash,
-            result_code="ACCEPTED_HELD",
+            result_code="ACCEPTED_OFFER",
             response={"request_id": str(request.id)},
             expires_at=server_time + timedelta(hours=24),
         )
-
         await self.session.commit()
         return request
 
@@ -837,78 +642,89 @@ class CoordinationService:
         actor: User,
         idempotency_key: str,
     ) -> Request:
-        """Hospital rejects an alternate offer."""
-        request_hash = self._hash_request(data)
-        existing = await self.coord_repo.check_idempotency(
-            actor_id=actor.id,
-            operation="hospital_reject_alternate_offer",
-            target_key=str(request_id),
-            key=idempotency_key,
-            request_hash=request_hash,
+        return await self.reject_request(
+            request_id,
+            data,
+            actor,
+            idempotency_key,
+            expected_kind=RequestKind.ALTERNATE,
         )
-        if existing:
-            req = await self.coord_repo.get_request(UUID(existing["request_id"]))
-            if req:
-                return req
 
+    async def expire_request(self, request_id: UUID) -> None:
+        request, incident = await self._lock_request_and_incident(request_id)
+        deadline = (
+            request.offer_expires_at
+            if request.state == RequestState.ACCEPTED_OFFER
+            else request.expires_at
+        )
+        if request.state not in (RequestState.PENDING, RequestState.ACCEPTED_OFFER) or (
+            not deadline or deadline > await get_server_time_utc(self.session)
+        ):
+            return
+        await self._close_request(
+            incident,
+            request,
+            RequestState.TIMED_OUT,
+            advance=request.destination_revision == incident.destination_revision,
+        )
+        await self.session.commit()
+
+    async def expire_hold(self, hold_id: UUID, incident_id: UUID) -> None:
+        incident = await self.incident_repo.lock_incident(incident_id)
+        if incident:
+            await self._clear_expired_hold(incident, hold_id=hold_id)
+            await self.session.commit()
+
+    async def _clear_expired_hold(
+        self, incident: Incident, *, hold_id: UUID | None = None
+    ) -> Hold | None:
+        hold = await self.coord_repo.get_active_hold_for_incident(incident.id)
+        if not hold or (hold_id and hold.id != hold_id):
+            return None
+        if hold.expires_at > await get_server_time_utc(self.session):
+            return hold
+        await self.coord_repo.end_hold(hold, HoldState.EXPIRED)
+        incident.state_version += 1
+        incident.version += 1
+        await self.incident_repo.add_event(
+            incident.id, "hold.expired", incident.state_version, {"hold_id": str(hold.id)}
+        )
+        return None
+
+    async def _lock_request_and_incident(self, request_id: UUID) -> tuple[Request, Incident]:
         request = await self.coord_repo.get_request(request_id)
         if not request:
             raise NotFoundError("Request not found")
-
-        if request.kind != RequestKind.ALTERNATE:
-            raise InvalidTransitionError("Not an alternate offer")
-
-        if request.state != RequestState.ACCEPTED_OFFER:
-            raise InvalidTransitionError("Offer not in accepted state")
-
         incident = await self.incident_repo.lock_incident(request.incident_id)
         if not incident:
             raise NotFoundError("Incident not found")
-
         request = await self.coord_repo.lock_request(request_id)
         if not request:
             raise NotFoundError("Request not found")
+        return request, incident
 
-        if request.version != data.expected_request_version:
-            raise StaleVersionError()
-
-        if request.destination_revision != data.expected_destination_revision:
-            raise StaleVersionError("Destination revision mismatch")
-
-        server_time = await get_server_time_utc(self.session)
-
-        await self.coord_repo.update_request_state(
-            request, RequestState.REJECTED, reason_code=data.reason, response_actor=str(actor.id)
+    @staticmethod
+    def _hold_duration(snapshot: RankSnapshot | None, facility_id: UUID) -> int:
+        if not snapshot:
+            raise InvalidInputError("Route ETA unavailable; use manual coordination")
+        eta = next(
+            (
+                candidate.get("travel_minutes")
+                for candidate in snapshot.ranked
+                if candidate["facility_id"] == str(facility_id)
+            ),
+            None,
         )
-
-        incident.state_version += 1
-        incident.version += 1
-
-        await self.incident_repo.add_event(
-            incident_id=incident.id,
-            event_type="request.closed",
-            state_version=incident.state_version,
-            payload={
-                "request_id": str(request.id),
-                "state": "REJECTED",
-                "reason": data.reason,
-                "offer_conversion": True,
-            },
+        if not isinstance(eta, int) or isinstance(eta, bool) or eta <= 0:
+            raise InvalidInputError("Route ETA unavailable; use manual coordination")
+        duration = max(
+            settings.hold_initial_min_seconds, eta * 60 + settings.hold_eta_buffer_seconds
         )
-
-        await self.coord_repo.store_idempotency(
-            actor_id=actor.id,
-            operation="hospital_reject_alternate_offer",
-            target_key=str(request_id),
-            key=idempotency_key,
-            request_hash=request_hash,
-            result_code="REJECTED",
-            response={"request_id": str(request.id)},
-            expires_at=server_time + timedelta(hours=24),
-        )
-
-        await self.session.commit()
-        return request
+        if duration > settings.hold_max_seconds:
+            raise InvalidInputError(
+                "Route exceeds the configured hold window; use manual coordination"
+            )
+        return duration
 
     async def renew_hold(
         self,
@@ -918,7 +734,7 @@ class CoordinationService:
         idempotency_key: str,
     ) -> Hold:
         """Renew hold expiry (hospital)."""
-        request_hash = self._hash_request(data)
+        request_hash = self.hash_request(data)
         existing = await self.coord_repo.check_idempotency(
             actor_id=actor.id,
             operation="renew_hold",
@@ -950,15 +766,15 @@ class CoordinationService:
         if hold.state != HoldState.ACTIVE:
             raise InvalidTransitionError("Hold not active")
 
+        await self.coord_repo.lock_hold_capacities(hold)
         server_time = await get_server_time_utc(self.session)
         if server_time >= hold.expires_at:
             raise HoldExpiredError()
 
-        # Calculate new expiry based on ETA
-        new_expires_at = server_time + timedelta(minutes=data.latest_eta_minutes + 10)
-        max_expiry = server_time + timedelta(seconds=settings.hold_max_seconds)
-        if new_expires_at > max_expiry:
-            new_expires_at = max_expiry
+        duration = data.latest_eta_minutes * 60 + settings.hold_eta_buffer_seconds
+        if duration > settings.hold_max_seconds:
+            raise InvalidInputError("Route exceeds the configured hold window")
+        new_expires_at = max(hold.expires_at, server_time + timedelta(seconds=duration))
 
         await self.coord_repo.renew_hold(hold, new_expires_at)
 
@@ -996,7 +812,7 @@ class CoordinationService:
         idempotency_key: str,
     ) -> Hold:
         """Release hold (crew or hospital)."""
-        request_hash = self._hash_request(data)
+        request_hash = self.hash_request(data)
         existing = await self.coord_repo.check_idempotency(
             actor_id=actor.id,
             operation="release_hold",
@@ -1028,6 +844,7 @@ class CoordinationService:
         if hold.state != HoldState.ACTIVE:
             raise InvalidTransitionError("Hold not active")
 
+        await self.coord_repo.lock_hold_capacities(hold)
         server_time = await get_server_time_utc(self.session)
 
         await self.coord_repo.release_hold_capacity(hold)
@@ -1036,7 +853,7 @@ class CoordinationService:
         incident.version += 1
         await self.incident_repo.add_event(
             incident_id=incident.id,
-            event_type="hold.released",
+            event_type=f"hold.{hold.state.value.lower()}",
             state_version=incident.state_version,
             payload={
                 "hold_id": str(hold.id),
@@ -1077,33 +894,12 @@ class CoordinationService:
 
         return await self.coord_repo.consume_hold_capacity(hold)
 
-    async def _build_bundle_for_facility(
-        self, facility_id: UUID, incident: Incident
-    ) -> dict[str, int]:
-        """Build resource bundle for facility based on pathway."""
-        if not incident.clinical_payload:
+    @staticmethod
+    def _resource_bundle(incident: Incident) -> dict[str, int]:
+        """Return the configured synthetic bundle for the confirmed pathway."""
+        if (
+            not incident.clinical_payload
+            or incident.clinical_payload.pathway_code != "STEMI_SUSPECTED"
+        ):
             return {}
-
-        pathway = incident.clinical_payload.pathway_code
-
-        # Simplified bundle mapping
-        bundles = {
-            "STEMI_SUSPECTED": {
-                "CATH_LAB_SLOT": 1,
-                "MONITORED_BED": 1,
-                "RECEIVING_BAY": 1,
-            },
-            "STROKE_SUSPECTED": {
-                "STROKE_BED": 1,
-                "CT_SCANNER_SLOT": 1,
-                "MONITORED_BED": 1,
-            },
-            "TRAUMA": {
-                "TRAUMA_BAY": 1,
-                "OR_SLOT": 1,
-                "ICU_BED": 1,
-                "BLOOD_PRODUCTS": 4,
-            },
-        }
-
-        return bundles.get(pathway, {"GENERAL_BED": 1})
+        return {"CATH_LAB_SLOT": 1, "MONITORED_BED": 1, "RECEIVING_BAY": 1}

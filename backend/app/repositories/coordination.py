@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -17,7 +17,7 @@ from app.models.coordination import (
     RequestKind,
     RequestState,
 )
-from app.models.facility import ResourceCapacity
+from app.models.facility import OperationalStatus, ResourceCapacity
 
 
 class CoordinationRepository:
@@ -61,7 +61,10 @@ class CoordinationRepository:
     async def lock_request(self, id: UUID) -> Request | None:
         """Lock request for update."""
         result = await self.session.execute(
-            select(Request).where(Request.id == id).with_for_update()
+            select(Request)
+            .where(Request.id == id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         return result.scalar_one_or_none()
 
@@ -102,6 +105,21 @@ class CoordinationRepository:
         await self.session.flush()
         return request
 
+    async def cancel_open_requests(self, incident_id: UUID, reason: str) -> list[Request]:
+        rows = await self.session.scalars(
+            select(Request)
+            .where(
+                Request.incident_id == incident_id,
+                Request.state.in_((RequestState.PENDING, RequestState.ACCEPTED_OFFER)),
+            )
+            .order_by(Request.id)
+            .with_for_update()
+        )
+        requests = list(rows)
+        for request in requests:
+            await self.update_request_state(request, RequestState.CANCELLED, reason_code=reason)
+        return requests
+
     # Hold operations
     async def create_hold(
         self,
@@ -130,7 +148,12 @@ class CoordinationRepository:
 
     async def lock_hold(self, id: UUID) -> Hold | None:
         """Lock hold for update."""
-        result = await self.session.execute(select(Hold).where(Hold.id == id).with_for_update())
+        result = await self.session.execute(
+            select(Hold)
+            .where(Hold.id == id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         return result.scalar_one_or_none()
 
     async def get_active_hold_for_incident(self, incident_id: UUID) -> Hold | None:
@@ -185,16 +208,16 @@ class CoordinationRepository:
         if not resource_types:
             return []
 
-        # Sort for deterministic lock order
-        sorted_types = sorted(resource_types)
-
-        conditions = [
-            (ResourceCapacity.facility_id == facility_id)
-            & (ResourceCapacity.resource_type == rtype)
-            for rtype in sorted_types
-        ]
-
-        stmt = select(ResourceCapacity).where(or_(*conditions)).with_for_update()
+        stmt = (
+            select(ResourceCapacity)
+            .where(
+                ResourceCapacity.facility_id == facility_id,
+                ResourceCapacity.resource_type.in_(resource_types),
+            )
+            .order_by(ResourceCapacity.facility_id, ResourceCapacity.resource_type)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
@@ -214,7 +237,7 @@ class CoordinationRepository:
             )
         )
         capacity_row = capacity.scalar_one_or_none()
-        if not capacity_row:
+        if not capacity_row or capacity_row.operational_status != OperationalStatus.OPEN:
             return 0
 
         free = capacity_row.staffed_free_count
@@ -242,7 +265,7 @@ class CoordinationRepository:
             allocatable = await self.calculate_allocatable(facility_id, resource_type, server_time)
             if allocatable < units:
                 return False
-        return True
+        return bool(bundle)
 
     async def allocate_bundle(
         self,
@@ -277,10 +300,22 @@ class CoordinationRepository:
         Held units were never removed from the confirmed free count, so
         releasing a hold restores allocatable capacity implicitly.
         """
-        hold.state = HoldState.RELEASED
-        hold.ended_at = await get_server_time_utc(self.session)
-        hold.version += 1
-        await self.session.flush()
+        await self.end_hold(hold, HoldState.RELEASED)
+
+    async def lock_hold_capacities(self, hold: Hold) -> list[ResourceCapacity]:
+        resource_types = list(
+            await self.session.scalars(
+                select(HoldAllocation.resource_type).where(HoldAllocation.hold_id == hold.id)
+            )
+        )
+        return await self.lock_capacities_for_bundle(hold.facility_id, resource_types)
+
+    async def end_hold(self, hold: Hold, state: HoldState) -> None:
+        await self.lock_hold_capacities(hold)
+        ended_at = await get_server_time_utc(self.session)
+        if ended_at >= hold.expires_at:
+            state = HoldState.EXPIRED
+        await self.update_hold_state(hold, state, ended_at)
 
     async def consume_hold_capacity(self, hold: Hold) -> bool:
         """Consume a hold at handover (decrement confirmed free exactly once).
@@ -297,24 +332,21 @@ class CoordinationRepository:
         if not allocations:
             return False
 
-        server_time = await get_server_time_utc(self.session)
-
         # Lock every affected capacity row in deterministic order and verify
         # the whole bundle before changing anything (all-or-nothing).
-        capacities: dict[str, ResourceCapacity] = {}
-        for alloc in sorted(allocations, key=lambda a: a.resource_type):
-            capacity = await self.session.execute(
-                select(ResourceCapacity)
-                .where(
-                    ResourceCapacity.facility_id == alloc.facility_id,
-                    ResourceCapacity.resource_type == alloc.resource_type,
-                )
-                .with_for_update()
+        capacities = {
+            row.resource_type: row
+            for row in await self.lock_capacities_for_bundle(
+                hold.facility_id, [alloc.resource_type for alloc in allocations]
             )
-            capacity_row = capacity.scalar_one_or_none()
-            if capacity_row is None or capacity_row.staffed_free_count < alloc.units:
+        }
+        server_time = await get_server_time_utc(self.session)
+        if server_time >= hold.expires_at:
+            return False
+        for alloc in allocations:
+            capacity_row = capacities.get(alloc.resource_type)
+            if not capacity_row or capacity_row.staffed_free_count < alloc.units:
                 return False
-            capacities[alloc.resource_type] = capacity_row
 
         for alloc in allocations:
             capacity_row = capacities[alloc.resource_type]
@@ -350,7 +382,11 @@ class CoordinationRepository:
         if capacity_row is None:
             return []
 
-        free = capacity_row.staffed_free_count
+        free = (
+            capacity_row.staffed_free_count
+            if capacity_row.operational_status == OperationalStatus.OPEN
+            else 0
+        )
 
         claimed = await self.session.execute(
             select(func.coalesce(func.sum(HoldAllocation.units), 0))

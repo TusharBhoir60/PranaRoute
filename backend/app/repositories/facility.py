@@ -91,7 +91,13 @@ class FacilityRepository(BaseRepository[Facility]):
             for fid, rtype in sorted_pairs
         ]
 
-        stmt = select(ResourceCapacity).where(or_(*conditions)).with_for_update()
+        stmt = (
+            select(ResourceCapacity)
+            .where(or_(*conditions))
+            .order_by(ResourceCapacity.facility_id, ResourceCapacity.resource_type)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 

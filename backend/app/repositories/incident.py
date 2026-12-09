@@ -103,6 +103,7 @@ class IncidentRepository(BaseRepository[Incident]):
             .where(Incident.id == id)
             .options(selectinload(Incident.clinical_payload))
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         return result.scalar_one_or_none()
 
@@ -148,6 +149,9 @@ class IncidentRepository(BaseRepository[Incident]):
         writers never produce a gap or a duplicate sequence number.
         Also creates an outbox entry for notification delivery.
         """
+        from app.core.event_payload import minimize_event_payload
+
+        await self.session.flush()
         incident = await self.lock_incident(incident_id)
 
         result = await self.session.execute(
@@ -166,7 +170,7 @@ class IncidentRepository(BaseRepository[Incident]):
             sequence=sequence,
             event_type=event_type,
             state_version=state_version,
-            payload=payload,
+            payload=minimize_event_payload(payload),
         )
         self.session.add(event)
         await self.session.flush()
