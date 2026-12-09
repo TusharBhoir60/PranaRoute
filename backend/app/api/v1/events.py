@@ -1,4 +1,4 @@
-"""Events routes and WebSocket notifications."""
+"""Scoped incident event history and committed WebSocket invalidations."""
 
 from uuid import UUID
 
@@ -11,195 +11,139 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.guards import require_object_permission
-from app.core.auth import get_current_user_id
-from app.core.database import get_db
+from app.core.auth import get_current_user_id, get_current_user_id_from_token
+from app.core.config import settings
+from app.core.database import async_session_maker, get_db
 from app.core.errors import ForbiddenError
 from app.models.events import IncidentEvent
-from app.models.user import User
-from app.repositories.base import BaseRepository
+from app.models.user import User, UserRole
+from app.repositories.events import EventRepository
 from app.schemas.events import EventResponse, EventsListResponse
+from app.services.auth import AuthService
 
 router = APIRouter(prefix="/incidents", tags=["events"])
+EVENT_ROLES = {UserRole.CREW, UserRole.DISPATCH}
 
 
-async def get_current_user(
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-) -> User:
-    """Get current authenticated user."""
-    user_id = get_current_user_id(request)
-    user_repo = BaseRepository(User, db)
-    user = await user_repo.get(user_id)
-    if not user:
-        raise HTTPException(status_code=401, detail="User not found")
-    return user
-
-
-def check_permission(user: User, permission: str) -> None:
-    """Check if user has permission."""
-    from app.core.auth import has_permission
-
-    if not has_permission(user.role.value, permission):
-        raise ForbiddenError(f"Permission denied: {permission}")
+async def can_read_events(db: AsyncSession, user_id: UUID, incident_id: UUID) -> bool:
+    auth = AuthService(db)
+    user = await db.get(User, user_id, populate_existing=True)
+    return bool(
+        user
+        and user.role in EVENT_ROLES
+        and await auth.check_object_permission(user, "incident:events", "incident", incident_id)
+    )
 
 
 @router.get("/{incident_id}/events", response_model=EventsListResponse)
 async def get_events(
     incident_id: UUID,
     request: Request,
-    after: int = Query(0, ge=0, alias="after"),
+    after: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
 ):
-    """Get events for incident after sequence."""
-    check_permission(current_user, "incident:events")
-    await require_object_permission(db, current_user, "incident:events", "incident", incident_id)
-
-    result = await db.execute(
-        select(IncidentEvent)
-        .where(
-            IncidentEvent.incident_id == incident_id,
-            IncidentEvent.sequence > after,
-        )
-        .order_by(IncidentEvent.sequence)
-        .limit(limit)
-    )
-    events = result.scalars().all()
-
-    next_seq = after + len(events) if events else None
-
+    """Return authorized incident history after the supplied sequence."""
+    await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+    if not await can_read_events(db, get_current_user_id(request), incident_id):
+        raise ForbiddenError("Permission denied: incident:events")
+    events = await EventRepository(db).get_events_after(incident_id, after, limit)
     return EventsListResponse(
-        events=[EventResponse.model_validate(e) for e in events],
-        next_sequence=next_seq,
+        events=[EventResponse.model_validate(event) for event in events],
+        next_sequence=events[-1].sequence if events else None,
     )
 
 
-# WebSocket connection manager
+async def socket_permitted(db: AsyncSession, socket: WebSocket, incident_id: UUID) -> bool:
+    token = socket.cookies.get(settings.session_cookie_name)
+    if not token:
+        return False
+    try:
+        user_id = get_current_user_id_from_token(token)
+    except HTTPException:
+        return False
+    return await can_read_events(db, user_id, incident_id)
+
+
 class ConnectionManager:
-    """Manages WebSocket connections per incident."""
-
     def __init__(self):
-        self.active_connections: dict[UUID, list[WebSocket]] = {}
+        self.active_connections: dict[UUID, set[WebSocket]] = {}
 
-    async def connect(self, incident_id: UUID, websocket: WebSocket, user: User):
-        await websocket.accept()
-        if incident_id not in self.active_connections:
-            self.active_connections[incident_id] = []
-        self.active_connections[incident_id].append(websocket)
-
-    def disconnect(self, incident_id: UUID, websocket: WebSocket):
-        if incident_id in self.active_connections:
-            if websocket in self.active_connections[incident_id]:
-                self.active_connections[incident_id].remove(websocket)
-            if not self.active_connections[incident_id]:
+    def disconnect(self, incident_id: UUID, socket: WebSocket) -> None:
+        sockets = self.active_connections.get(incident_id)
+        if sockets is not None:
+            sockets.discard(socket)
+            if not sockets:
                 del self.active_connections[incident_id]
 
-    async def broadcast(self, incident_id: UUID, message: dict):
-        """Broadcast message to all connections for an incident."""
-        if incident_id in self.active_connections:
-            disconnected = []
-            for connection in self.active_connections[incident_id]:
-                try:
-                    await connection.send_json(message)
-                except Exception:
-                    disconnected.append(connection)
-            for conn in disconnected:
-                self.disconnect(incident_id, conn)
+    async def close(self, incident_id: UUID, socket: WebSocket) -> None:
+        self.disconnect(incident_id, socket)
+        try:
+            await socket.close(code=1008)
+        except (RuntimeError, WebSocketDisconnect):
+            pass
+
+    async def close_session(self, token: str) -> None:
+        for incident_id, sockets in tuple(self.active_connections.items()):
+            for socket in tuple(sockets):
+                if socket.cookies.get(settings.session_cookie_name) == token:
+                    await self.close(incident_id, socket)
+
+    async def broadcast(self, incident_id: UUID, message: dict) -> None:
+        for socket in tuple(self.active_connections.get(incident_id, ())):
+            async with async_session_maker() as db:
+                allowed = await socket_permitted(db, socket, incident_id)
+            if not allowed:
+                await self.close(incident_id, socket)
+                continue
+            if socket not in self.active_connections.get(incident_id, ()):
+                continue
+            try:
+                await socket.send_json(message)
+            except (RuntimeError, WebSocketDisconnect):
+                self.disconnect(incident_id, socket)
 
 
 manager = ConnectionManager()
 
 
 @router.websocket("/ws/{incident_id}")
-async def websocket_endpoint(
-    websocket: WebSocket,
-    incident_id: UUID,
-    db: AsyncSession = Depends(get_db),
-):
-    """WebSocket endpoint for real-time incident updates.
+async def websocket_endpoint(websocket: WebSocket, incident_id: UUID):
+    """Authorize the browser session and origin before accepting an incident subscription."""
+    if websocket.headers.get("origin") not in settings.allowed_origins:
+        await websocket.close(code=1008)
+        return
+    async with async_session_maker() as db:
+        allowed = await socket_permitted(db, websocket, incident_id)
+    if not allowed:
+        await websocket.close(code=1008)
+        return
 
-    Client must send authentication token as first message:
-    {"type": "auth", "token": "access_token"}
-
-    Then receives real-time event notifications.
-    """
-    # Get user from token
-    token = None
-    user = None
-
+    await websocket.accept()
+    manager.active_connections.setdefault(incident_id, set()).add(websocket)
     try:
-        # First message must be auth
-        data = await websocket.receive_json()
-        if data.get("type") != "auth" or "token" not in data:
-            await websocket.close(code=4001, reason="Authentication required")
-            return
-
-        token = data["token"]
-
-        # Validate token and get user
-        from app.core.auth import get_current_user_id_from_token
-
-        try:
-            user_id = get_current_user_id_from_token(token)
-        except Exception:
-            await websocket.close(code=4001, reason="Invalid token")
-            return
-
-        user_repo = BaseRepository(User, db)
-        user = await user_repo.get(user_id)
-        if not user or not user.active:
-            await websocket.close(code=4001, reason="User not found or inactive")
-            return
-
-        # Check object permission for this incident
-        await require_object_permission(db, user, "incident:events", "incident", incident_id)
-
-        # Connect
-        await manager.connect(incident_id, websocket, user)
-
-        # Send connection confirmed
         await websocket.send_json({"type": "connected", "incident_id": str(incident_id)})
-
-        # Keep connection alive - listen for ping/close
         while True:
-            try:
-                data = await websocket.receive_json()
-                if data.get("type") == "ping":
-                    await websocket.send_json({"type": "pong"})
-            except WebSocketDisconnect:
+            if await websocket.receive_text() != "ping":
+                await manager.close(incident_id, websocket)
                 break
-            except Exception:
+            async with async_session_maker() as db:
+                allowed = await socket_permitted(db, websocket, incident_id)
+            if not allowed or websocket not in manager.active_connections.get(incident_id, ()):
+                await manager.close(incident_id, websocket)
                 break
-
-    except WebSocketDisconnect:
+            await websocket.send_json({"type": "pong"})
+    except (RuntimeError, WebSocketDisconnect):
         pass
-    except Exception as e:
-        try:
-            await websocket.close(code=4000, reason=str(e))
-        except Exception:
-            pass
     finally:
         manager.disconnect(incident_id, websocket)
 
 
-async def publish_event_notification(incident_id: UUID, event: IncidentEvent):
-    """Publish event notification to WebSocket connections.
-
-    Called after event is committed to database.
-    """
-    message = {
-        "type": "event",
-        "incident_id": str(incident_id),
-        "event": {
-            "sequence": event.sequence,
-            "event_type": event.event_type,
-            "state_version": event.state_version,
-            "payload": event.payload,
-        },
-    }
-    await manager.broadcast(incident_id, message)
+async def publish_event_notification(incident_id: UUID, event: IncidentEvent) -> None:
+    """Publish only an invalidation and watermark after the event transaction commits."""
+    await manager.broadcast(
+        incident_id,
+        {"type": "event", "incident_id": str(incident_id), "sequence": event.sequence},
+    )

@@ -7,6 +7,8 @@ export interface User {
   login: string
   role: UserRole
   facility_id: UUID | null
+  crew_id?: UUID | null
+  crew_label?: string | null
   active: boolean
   created_at: string
 }
@@ -40,6 +42,7 @@ export interface Incident {
   arrived_at: string | null
   handed_over_at: string | null
   cancelled_at: string | null
+  handover_accounting_status?: string | null
 }
 
 export interface ClinicalPayload {
@@ -50,6 +53,11 @@ export interface ClinicalPayload {
   vitals: Record<string, any> | null
   observed_at: string
   purge_at: string | null
+}
+
+export interface CrewSummary {
+  id: UUID
+  demo_label: string
 }
 
 export interface IncidentCreate {
@@ -114,6 +122,9 @@ export interface RankedFacility {
   route_geometry_ref: string | null
   route_source: string
   route_observed_at: string
+  route_restriction_version?: string
+  readiness_observed_at?: string | null
+  readiness_source?: string | null
   data_quality: DataQuality
   p_arrival: number | null
   door_minutes: number
@@ -121,7 +132,7 @@ export interface RankedFacility {
   failure_minutes: number | null
   ett_minutes: number | null
   fallback_facility_id: UUID | null
-  status: 'PRIMARY' | 'ALTERNATE' | 'EXCLUDED'
+  status: 'PRIMARY' | 'ALTERNATE' | 'EXCLUDED' | 'ELIGIBLE'
   exclusion_codes: string[]
   policy_version: string
   ruleset_version: string
@@ -146,6 +157,7 @@ export interface RankResponse {
   ranked: RankedFacility[]
   excluded: ExcludedFacility[]
   computed_at: string
+  fallback?: string | null
 }
 
 export interface RankSnapshot {
@@ -278,6 +290,7 @@ export interface ReadinessReportRequest {
   resource_type: string
   source_event_id: string
   source_version: number
+  expected_capacity_version?: number
   observed_at: string | null
   count: number | null
   operational_status: OperationalStatus
@@ -300,6 +313,8 @@ export interface HospitalRequestListItem {
   expires_at: string
   offer_expires_at: string | null
   created_at: string
+  version: number
+  reason_code?: string | null
 }
 
 // Events
@@ -318,6 +333,32 @@ export interface EventsListResponse {
 }
 
 // Common
+export interface IncidentSnapshot {
+  incident: Incident
+  events: IncidentEvent[]
+  next_sequence: number
+  snapshot_at: string
+  requests?: Request[]
+  active_hold?: Hold | null
+  latest_rank?: RankResponse | null
+}
+
+export interface PreAlert {
+  incident_id: UUID
+  pathway_code: string
+  acuity_code: string
+  vitals: Record<string, number> | null
+  observed_at: string
+}
+
+export interface DemoEvidence {
+  demo_mode: boolean
+  facility_count: number
+  event_counts: { event_type: string; count: number }[]
+  audit_count: number
+  scenarios: { id: string; name: string; description: string }[]
+}
+
 export interface ErrorDetail {
   code: string
   message: string

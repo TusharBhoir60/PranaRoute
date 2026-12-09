@@ -1,6 +1,6 @@
 # PranaRoute — Development session history
 
-**Version:** 1.2 | **Date:** 2026-12-08 | **Status:** Application sessions S-009 and S-010 recorded with real command evidence.
+**Version:** 1.3 | **Date:** 2026-12-09 | **Status:** Application sessions S-009 through S-012 recorded with verified command and CI evidence.
 
 **Authority:** [MASTER_PLAN](../01-planning/MASTER_PLAN.md), [TASKS](../03-development/TASKS.md), [ROADMAP](../03-development/ROADMAP.md), [ACCEPTANCE_CRITERIA](../04-quality/ACCEPTANCE_CRITERIA.md). Synthetic demonstration only. Tracking conventions and new identifiers are proposed for team review.
 
@@ -27,6 +27,8 @@ Current canonical status: [PROGRESS](PROGRESS.md). Open decisions and blockers: 
 |---|---|---|---|---|
 | S-009 | 2026-12-07 | BUILD | Repository bootstrap, Compose with PostgreSQL 16, backend and frontend scaffold, first CI workflow | Merged to `main` as `9d77e1b` through PR #1. Frontend build clean. No test evidence at that revision |
 | S-010 | 2026-12-08 | BUILD/REVIEW | CI made green; backend lifecycle and object authorization repaired | `cd backend && DATABASE_URL=postgresql+asyncpg://pranaroute:pranaroute@localhost:5433/pranaroute_test pytest tests/ -q` → `39 passed in 14.93s`. `ruff check` and `ruff format --check` clean. CI run `47892233884`: six jobs green. Branch `fix/backend-correctness` (commits `ecad5b5`, `b4a9d76`) pushed for review. No independent reviewer yet |
+| S-011 | 2026-12-09 | BUILD/QA | Stabilized `test/p0-browser-validation` (PR #13) through `4980121`: fixed loopback `navigator.onLine` stale-state bug, JSON `ALLOWED_ORIGINS` parsing, offline font console errors, Dispatch draft/alerts/crews API, ETT/timeline details, same-destination no-op, multi-role Playwright UI sync, and expanded acceptance tests | Remote CI run `48216903242` passed 7/7 jobs on PostgreSQL 16 (59 Pytest, 9 Vitest, 22/22 Playwright, Secret/Safety, Lint/Typecheck, Frontend Build, Docker Build) |
+| S-012 | 2026-12-09 | BUILD/QA | Release-hardening commit `3b59040` on `test/p0-browser-validation` (PR #13): configurable private hosted seed credentials (`DEMO_USER_PASSWORD`/`DEMO_USER_PASSWORDS`/`--rotate-passwords`), legacy default remediation & custom password preservation, removed hardcoded `demo123` shortcuts from built frontend bundles, added `backend/tests/test_seed.py` (13 tests) & `App.test.tsx` test, updated `DEPLOYMENT_GUIDE.md`, `deploy/.env.example.backend`, `deploy/DEPLOYMENT_CHECKLIST.md`, and `deploy/check_config.py` | Local PostgreSQL 14.25: Ruff clean (66 files), `pytest` → 72/72 passed, CLI `APP_ENV=staging` seed lifecycle verified, `npm run lint`/`tsc --noEmit` clean, `vitest run` → 10/10 passed, Vercel build clean with 0 `demo123` matches in `dist/`, `npx playwright test` → 22/22 passed, `check_config.py` & `docker compose config --quiet` exit 0 |
 
 ## 3. Session protocol
 
@@ -68,3 +70,4 @@ Future evidence may be stored under a team-approved `evidence/<session-id>/<task
 | 1.0 | 2026-12-07 | Initial Batch 06 tracking baseline |
 | 1.1 | 2026-12-07 | Recorded final batch and integration checkpoint |
 | 1.2 | 2026-12-08 | Recorded the two application sessions with command evidence |
+| 1.3 | 2026-12-09 | Recorded S-011 CI run `48216903242` (`4980121`) and S-012 release hardening (`3b59040`) evidence |

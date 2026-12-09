@@ -3,7 +3,7 @@
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import bcrypt
 from fastapi import HTTPException, Request, Response, status
@@ -62,7 +62,7 @@ def create_access_token(data: dict[str, Any], expires_delta: timedelta | None = 
         expire = datetime.now(timezone.utc) + expires_delta
     else:
         expire = datetime.now(timezone.utc) + timedelta(seconds=settings.session_max_age_seconds)
-    to_encode.update({"exp": expire, "type": TOKEN_TYPE_ACCESS})
+    to_encode.update({"exp": expire, "type": TOKEN_TYPE_ACCESS, "jti": str(uuid4())})
     return jwt.encode(to_encode, settings.secret_key, algorithm=ALGORITHM)
 
 
@@ -78,21 +78,19 @@ def decode_token(token: str) -> dict[str, Any] | None:
 
 
 def get_current_user_id(request: Request) -> UUID:
-    """Extract user ID from session cookie (primary) or Authorization header."""
-    # Try session cookie first
-    session_token = request.cookies.get(settings.session_cookie_name)
-    if session_token:
-        payload = decode_token(session_token)
-        if payload and "sub" in payload:
-            return UUID(payload["sub"])
-
-    # Fallback to Authorization header (for API clients)
+    """Extract user ID from Authorization header (primary) or session cookie (fallback)."""
+    # Try Authorization header first (for API clients)
     auth_header = request.headers.get("Authorization")
     if auth_header and auth_header.startswith("Bearer "):
-        token = auth_header[7:]
-        payload = decode_token(token)
-        if payload and "sub" in payload:
-            return UUID(payload["sub"])
+        try:
+            return get_current_user_id_from_token(auth_header[7:])
+        except HTTPException:
+            pass
+
+    # Fallback to session cookie (for browser-based sessions)
+    session_token = request.cookies.get(settings.session_cookie_name)
+    if session_token:
+        return get_current_user_id_from_token(session_token)
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -112,8 +110,11 @@ def get_current_user_id_optional(request: Request) -> UUID | None:
 def get_current_user_id_from_token(token: str) -> UUID:
     """Extract user ID from a JWT token string (for WebSocket auth)."""
     payload = decode_token(token)
-    if payload and "sub" in payload:
-        return UUID(payload["sub"])
+    if payload and isinstance(payload.get("sub"), str):
+        try:
+            return UUID(payload["sub"])
+        except ValueError:
+            pass
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Invalid token",
@@ -184,6 +185,7 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
         Permission.INCIDENT_EVENTS,
         Permission.HOSPITAL_READ,
         Permission.REQUEST_READ,
+        Permission.HOLD_RELEASE,
     ],
     Role.DISPATCH: [
         Permission.INCIDENT_CREATE,
@@ -207,29 +209,9 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
         Permission.HOLD_RENEW,
         Permission.HOLD_RELEASE,
         Permission.INCIDENT_HANDOVER,
-        Permission.INCIDENT_EVENTS,
     ],
     Role.ADMIN: [
-        Permission.INCIDENT_CREATE,
-        Permission.INCIDENT_READ,
-        Permission.INCIDENT_UPDATE,
-        Permission.INCIDENT_DELETE,
-        Permission.INCIDENT_RANK,
-        Permission.INCIDENT_DESTINATION,
-        Permission.INCIDENT_REQUEST,
-        Permission.INCIDENT_DIVERSION,
-        Permission.INCIDENT_VITALS,
-        Permission.INCIDENT_ARRIVE,
-        Permission.INCIDENT_HANDOVER,
-        Permission.INCIDENT_CANCEL,
-        Permission.INCIDENT_EVENTS,
         Permission.HOSPITAL_READ,
-        Permission.HOSPITAL_READINESS,
-        Permission.REQUEST_READ,
-        Permission.REQUEST_ACCEPT,
-        Permission.REQUEST_REJECT,
-        Permission.HOLD_RENEW,
-        Permission.HOLD_RELEASE,
         Permission.ADMIN_RESET,
         Permission.ADMIN_SIMULATION,
     ],
@@ -258,22 +240,32 @@ def generate_csrf_token() -> str:
     return secrets.token_urlsafe(CSRF_TOKEN_LENGTH)
 
 
-def set_csrf_cookie(response: Response, token: str, secure: bool = False) -> None:
+def secure_session_cookies() -> bool:
+    return settings.app_env in {"staging", "production"}
+
+
+def set_csrf_cookie(response: Response, token: str) -> None:
     """Set CSRF token cookie (accessible to JavaScript for double-submit pattern)."""
     response.set_cookie(
         key=CSRF_COOKIE_NAME,
         value=token,
         httponly=False,  # JavaScript needs to read this for double-submit
-        secure=secure,
+        secure=secure_session_cookies(),
         samesite="lax",
-        max_age=28800,
+        max_age=settings.session_max_age_seconds,
         path="/",
     )
 
 
 def clear_csrf_cookie(response: Response) -> None:
     """Clear CSRF token cookie."""
-    response.delete_cookie(CSRF_COOKIE_NAME, path="/")
+    response.delete_cookie(CSRF_COOKIE_NAME, path="/", secure=secure_session_cookies())
+
+
+def require_allowed_http_origin(request: Request) -> None:
+    origin = request.headers.get("origin")
+    if origin is not None and origin not in settings.allowed_origins:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid origin")
 
 
 def validate_csrf_token(request: Request) -> bool:
@@ -292,7 +284,7 @@ def validate_csrf_token(request: Request) -> bool:
         return False
 
     # Compare tokens (constant-time comparison not strictly needed for CSRF but good practice)
-    return secrets.compare_digest(cookie_token, header_token)
+    return secrets.compare_digest(cookie_token.encode(), header_token.encode())
 
 
 def require_csrf_token(request: Request) -> None:
@@ -300,6 +292,7 @@ def require_csrf_token(request: Request) -> None:
 
     Raises HTTPException 403 if CSRF token is missing or invalid.
     """
+    require_allowed_http_origin(request)
     if not validate_csrf_token(request):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

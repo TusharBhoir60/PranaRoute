@@ -1,40 +1,44 @@
 {
-  "version": 2,
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "installCommand": "npm ci",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
-  "framework": "vite",
-  "rewrites": [
-    {
-      "source": "/api/v1/(.*)",
-      "destination": "https://pranaroute-api.onrender.com/api/v1/$1"
+  "git": {
+    "deploymentEnabled": false
+  },
+  "build": {
+    "env": {
+      "VITE_API_BASE_URL": "/api/v1",
+      "VITE_FIXTURE_PREVIEW": "false",
+      "VITE_SHOW_MODE_TOGGLE": "false",
+      "VITE_DEMO_MODE": "true",
+      "VITE_DISABLE_WEBSOCKET": "true"
     }
-  ],
-  "headers": [
+  },
+  "routes": [
     {
-      "source": "/(.*)",
-      "headers": [
-        {
-          "key": "X-Content-Type-Options",
-          "value": "nosniff"
-        },
-        {
-          "key": "X-Frame-Options",
-          "value": "DENY"
-        },
-        {
-          "key": "X-XSS-Protection",
-          "value": "1; mode=block"
-        },
-        {
-          "key": "Referrer-Policy",
-          "value": "strict-origin-when-cross-origin"
-        }
-      ]
+      "src": "/(.*)",
+      "headers": {
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "same-origin"
+      },
+      "continue": true
+    },
+    {
+      "src": "/api/v1/(.*)",
+      "dest": "${PRANAROUTE_RENDER_ORIGIN}/api/v1/$1",
+      "env": [
+        "PRANAROUTE_RENDER_ORIGIN"
+      ],
+      "headers": {
+        "Cache-Control": "no-store"
+      }
+    },
+    {
+      "src": "^/(login|crew|dispatch|hospital|admin|unauthorized)/?$",
+      "dest": "/index.html"
     }
-  ],
-  "env": {
-    "VITE_API_BASE_URL": "https://pranaroute-api.onrender.com/api/v1",
-    "VITE_WS_BASE_URL": "wss://pranaroute-api.onrender.com",
-    "VITE_FIXTURE_PREVIEW": "false"
-  }
+  ]
 }

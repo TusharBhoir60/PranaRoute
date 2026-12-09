@@ -51,29 +51,29 @@ class ReadinessRepository:
         resource_type: str,
         eta_minutes: int,
         server_time: datetime,
-    ) -> tuple[float, str, datetime, str]:
+    ) -> tuple[float, str, datetime | None, str]:
         """Calculate forecast readiness at arrival.
 
         Returns: (p_arrival, data_quality, observed_at, source)
         """
         prior = settings.readiness_prior_default
 
-        if eta_minutes is None or eta_minutes < 0:
+        if eta_minutes is None or not math.isfinite(eta_minutes) or eta_minutes < 0:
             # Invalid ETA -> prior only, quality unknown (no fabricated score).
-            return prior, "UNKNOWN", server_time, "NO_REPORT"
+            return prior, "UNKNOWN", None, "NO_REPORT"
 
         report = await self.get_latest_report(facility_id, resource_type)
 
         if not report:
             # No report - prior only, explicitly unknown quality.
-            return prior, "UNKNOWN", server_time, "NO_REPORT"
+            return prior, "UNKNOWN", None, "NO_REPORT"
 
         # Use source observation time (not receive time).
-        observed_at = report.observed_at or report.received_at
+        observed_at = report.observed_at
         source = report.source.value
 
         if observed_at is None:
-            return prior, "UNKNOWN", server_time, source
+            return prior, "UNKNOWN", None, source
 
         if observed_at.tzinfo is None:
             observed_at = observed_at.replace(tzinfo=server_time.tzinfo)
@@ -85,7 +85,9 @@ class ReadinessRepository:
             return prior, "UNKNOWN", observed_at, source
 
         # Report-implied readiness p0 (synthetic demo defaults).
-        if report.operational_status == OperationalStatus.OPEN:
+        if report.operational_status == OperationalStatus.OPEN and (
+            report.count is None or report.count > 0
+        ):
             p0 = settings.readiness_prior_open
         elif report.operational_status == OperationalStatus.DEGRADED:
             p0 = settings.readiness_prior_degraded
@@ -124,11 +126,12 @@ class ReadinessRepository:
                 ReadinessReport.facility_id == facility_id,
                 ReadinessReport.resource_type == resource_type,
                 ReadinessReport.disposition == ReadinessDisposition.CONFLICT,
+                ReadinessReport.received_at >= report.received_at,
             )
             .limit(1)
         )
         if conflict.scalar_one_or_none():
-            quality = "LOW"
+            return prior, "UNKNOWN", observed_at, source
 
         return p_arrival, quality, observed_at, source
 
@@ -139,11 +142,6 @@ class ReadinessRepository:
         return settings.readiness_prior_default
 
 
-def _round_half_up(value: float) -> int:
-    """Round to nearest integer, halves away from zero (deterministic)."""
-    return math.floor(value + 0.5) if value >= 0 else -math.floor(-value + 0.5)
-
-
 def calculate_ett(
     travel_minutes: int,
     door_minutes: int,
@@ -151,7 +149,7 @@ def calculate_ett(
     fallback_travel_minutes: int | None = None,
     fallback_door_minutes: int | None = None,
     detection_retriage_minutes: int = 10,
-) -> tuple[int | None, int | None, int | None, bool]:
+) -> tuple[int | None, int | None, float | None, bool]:
     """Calculate ETT with success/failure branches.
 
     T_success = travel + door
@@ -163,12 +161,12 @@ def calculate_ett(
     """
     if travel_minutes is None or door_minutes is None:
         return None, None, None, False
-    if travel_minutes < 0 or door_minutes < 0:
+    if not all(math.isfinite(value) and value >= 0 for value in (travel_minutes, door_minutes)):
         return None, None, None, False
 
     # Clamp finite probability inputs into [0,1]; reject NaN/Infinity.
     if p_arrival is None or not math.isfinite(p_arrival):
-        p = 0.0
+        p = None
     else:
         p = max(0.0, min(1.0, float(p_arrival)))
 
@@ -177,9 +175,14 @@ def calculate_ett(
     has_fallback = (
         fallback_travel_minutes is not None
         and fallback_door_minutes is not None
-        and fallback_travel_minutes >= 0
-        and fallback_door_minutes >= 0
-        and detection_retriage_minutes >= 0
+        and all(
+            math.isfinite(value) and value >= 0
+            for value in (
+                fallback_travel_minutes,
+                fallback_door_minutes,
+                detection_retriage_minutes,
+            )
+        )
     )
 
     if has_fallback:
@@ -189,7 +192,7 @@ def calculate_ett(
             + fallback_travel_minutes
             + fallback_door_minutes
         )
-        ett = _round_half_up(p * t_success + (1 - p) * t_failure)
+        ett = p * t_success + (1 - p) * t_failure if p is not None else None
         return t_success, t_failure, ett, True
 
     # No fallback - unresolved risk, no invented finite score.

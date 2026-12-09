@@ -9,6 +9,7 @@ assumptions from docs/02-design/ALGORITHM_DESIGN.md. They are not calibrated
 and must not be presented as clinical effectiveness.
 """
 
+import json
 import math
 from functools import lru_cache
 
@@ -50,11 +51,11 @@ class Settings(BaseSettings):
     # Redis (optional cache/pub-sub only; never a capacity authority)
     redis_url: str | None = Field(default=None, description="Redis connection URL")
 
-    # CORS
-    allowed_origins: list[str] = Field(
-        default=["http://localhost:5173"],
+    # CORS - stored as comma-separated string in env, parsed to list
+    allowed_origins_raw: str = Field(
+        default="http://localhost:5173",
         validation_alias=AliasChoices("allowed_origins"),
-        description="Allowed CORS origins",
+        description="Allowed CORS origins (comma-separated)",
     )
 
     # Coordination parameters
@@ -81,6 +82,21 @@ class Settings(BaseSettings):
 
     # Routing
     routing_provider: str = Field(default="fixture", description="Routing provider")
+
+    # Synthetic demo seed credentials (private required in staging/production)
+    demo_user_password: str | None = Field(
+        default=None,
+        description="Operator-configured password for synthetic demo accounts",
+    )
+    demo_user_passwords_raw: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("demo_user_passwords"),
+        description="Optional JSON object mapping synthetic demo logins to private passwords",
+    )
+    demo_user_rotate_passwords: bool = Field(
+        default=False,
+        description="Rotate existing seeded demo account passwords to configured values",
+    )
 
     # Policy and ruleset versions
     policy_version: str = Field(default="demo-v1", description="Policy version")
@@ -117,19 +133,56 @@ class Settings(BaseSettings):
         default=0.5, ge=0.0, le=1.0, description="Neutral historical prior pi"
     )
 
-    @field_validator("demo_mode", mode="before")
+    @field_validator("demo_mode", "demo_user_rotate_passwords", mode="before")
     @classmethod
     def parse_demo_mode(cls, v):
         if isinstance(v, str):
             return v.lower() in ("true", "1", "yes", "on")
         return bool(v)
 
-    @field_validator("allowed_origins", mode="before")
+    @property
+    def demo_user_passwords(self) -> dict[str, str]:
+        """Parse optional per-account credential JSON mapping."""
+        if self.demo_user_passwords_raw is None or not self.demo_user_passwords_raw.strip():
+            return {}
+        try:
+            parsed = json.loads(self.demo_user_passwords_raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                "DEMO_USER_PASSWORDS must be a JSON object mapping logins to passwords"
+            ) from exc
+        if not isinstance(parsed, dict) or not all(
+            isinstance(login, str) and login.strip() and isinstance(password, str)
+            for login, password in parsed.items()
+        ):
+            raise ValueError(
+                "DEMO_USER_PASSWORDS must be a JSON object mapping login strings to password strings"
+            )
+        return {login.strip(): password for login, password in parsed.items()}
+
+    @property
+    def is_hosted_env(self) -> bool:
+        return self.app_env in ("staging", "production")
+
+    @field_validator("allowed_origins_raw", mode="before")
     @classmethod
-    def parse_origins(cls, v):
+    def parse_origins_raw(cls, v):
         if isinstance(v, str):
-            return [o.strip() for o in v.split(",") if o.strip()]
-        return v
+            return v
+        return "http://localhost:5173"
+
+    @property
+    def allowed_origins(self) -> list[str]:
+        """Parse comma-separated or JSON-array origins string to list."""
+        raw = self.allowed_origins_raw.strip()
+        if raw.startswith("["):
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, list):
+                    return [str(o).strip() for o in parsed if str(o).strip()]
+            except json.JSONDecodeError:
+                pass
+        return [o.strip() for o in raw.split(",") if o.strip()]
 
     @field_validator("app_env")
     @classmethod

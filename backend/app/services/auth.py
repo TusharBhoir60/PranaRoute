@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.auth import create_access_token, decode_token, verify_password
+from app.core.config import settings
 from app.core.errors import UnauthenticatedError
 from app.models.user import Crew, CrewMember, User, UserRole
 from app.repositories.base import BaseRepository
@@ -42,9 +43,24 @@ class AuthService:
 
         return LoginResponse(
             access_token=access_token,
-            expires_in=28800,  # 8 hours
-            user=UserResponse.model_validate(user),
+            expires_in=settings.session_max_age_seconds,
+            user=await self.user_response(user),
         )
+
+    async def user_response(self, user: User) -> UserResponse:
+        response = UserResponse.model_validate(user)
+        if user.role == UserRole.CREW:
+            crew = await self.session.scalar(
+                select(Crew)
+                .join(CrewMember)
+                .where(CrewMember.user_id == user.id, CrewMember.active.is_(True))
+                .order_by(Crew.id)
+                .limit(1)
+            )
+            if crew is not None:
+                response.crew_id = crew.id
+                response.crew_label = crew.demo_label
+        return response
 
     async def validate_token(self, token: str) -> UUID | None:
         """Validate token and return user ID."""
@@ -77,7 +93,7 @@ class AuthService:
     ) -> bool:
         """Check object-level permission."""
         # Role check first
-        if not await self.check_permission(user, permission):
+        if not user.active or not await self.check_permission(user, permission):
             return False
 
         # Object-level checks
@@ -96,7 +112,9 @@ class AuthService:
         """Check incident permission."""
         from app.models.incident import Incident
 
-        result = await self.session.execute(select(Incident).where(Incident.id == incident_id))
+        result = await self.session.execute(
+            select(Incident).where(Incident.id == incident_id, Incident.simulated.is_(True))
+        )
         incident = result.scalar_one_or_none()
         if not incident:
             return False
@@ -117,24 +135,12 @@ class AuthService:
         if user.role == UserRole.DISPATCH:
             return True
 
-        # Hospital can access incidents where they are the destination or have a request
+        # Alternate facilities receive request metadata through their queue.
         if user.role == UserRole.HOSPITAL:
-            if user.facility_id and incident.destination_facility_id == user.facility_id:
-                return True
-            # Check if hospital has a request for this incident
-            from app.models.coordination import Request
-
-            result = await self.session.execute(
-                select(Request).where(
-                    Request.incident_id == incident_id,
-                    Request.facility_id == user.facility_id,
-                )
+            return (
+                user.facility_id is not None
+                and incident.destination_facility_id == user.facility_id
             )
-            return result.scalar_one_or_none() is not None
-
-        # Admin can access all
-        if user.role == UserRole.ADMIN:
-            return True
 
         return False
 
@@ -163,10 +169,6 @@ class AuthService:
         if user.role in (UserRole.CREW, UserRole.DISPATCH):
             return await self._check_incident_permission(user, request.incident_id)
 
-        # Admin can access all
-        if user.role == UserRole.ADMIN:
-            return True
-
         return False
 
     async def _check_hold_permission(self, user: User, hold_id: UUID) -> bool:
@@ -185,9 +187,5 @@ class AuthService:
         # Crew/dispatch can touch holds of their incidents
         if user.role in (UserRole.CREW, UserRole.DISPATCH):
             return await self._check_incident_permission(user, hold.incident_id)
-
-        # Admin can access all
-        if user.role == UserRole.ADMIN:
-            return True
 
         return False

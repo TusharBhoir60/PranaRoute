@@ -1,6 +1,7 @@
 """Readiness and capability gate tests - T01, T02."""
 
 from datetime import datetime, timedelta, timezone
+from math import exp, log
 from uuid import uuid4
 
 import pytest
@@ -63,9 +64,9 @@ class TestReadinessForecast:
         """Forecast should use age+ETA in decay calculation."""
         repo = ReadinessRepository(db_session)
 
-        # Submit a report
+        server_time = datetime.now(timezone.utc)
+        source_time = server_time - timedelta(minutes=30)
         await repo.session.execute(
-            # Direct insert for test
             __import__("sqlalchemy").text("""
                 INSERT INTO readiness_reports
                 (id, facility_id, resource_type, source, source_event_id,
@@ -79,25 +80,43 @@ class TestReadinessForecast:
                 "id": uuid4(),
                 "facility_id": facility.id,
                 "source_event_id": f"test-{uuid4()}",
-                "observed_at": datetime.now(timezone.utc) - timedelta(minutes=10),
-                "received_at": datetime.now(timezone.utc),
+                "observed_at": source_time,
+                "received_at": server_time,
             },
         )
-        await db_session.commit()
 
-        # Calculate p_arrival with ETA=15
-        p_arrival_15, quality_15, obs_15, src_15 = await repo.calculate_p_arrival(
-            facility.id, "CATH_LAB_SLOT", eta_minutes=15, server_time=datetime.now(timezone.utc)
+        open_arrival, quality, observed_at, source = await repo.calculate_p_arrival(
+            facility.id,
+            "CATH_LAB_SLOT",
+            eta_minutes=15,
+            server_time=server_time,
         )
-
-        # Calculate p_arrival with ETA=45 (older at arrival)
-        p_arrival_45, quality_45, obs_45, src_45 = await repo.calculate_p_arrival(
-            facility.id, "CATH_LAB_SLOT", eta_minutes=45, server_time=datetime.now(timezone.utc)
+        assert open_arrival == pytest.approx(0.725)
+        assert quality == "HIGH"
+        assert observed_at == source_time
+        assert source == "STAFF_PULSE"
+        later_arrival, _, _, _ = await repo.calculate_p_arrival(
+            facility.id,
+            "CATH_LAB_SLOT",
+            eta_minutes=45,
+            server_time=server_time,
         )
+        assert later_arrival == pytest.approx(0.5 + 0.45 * exp(-log(2) * 75 / 45))
+        assert 0.5 < later_arrival < open_arrival
 
-        # Both should be valid probabilities
-        assert 0.0 <= p_arrival_15 <= 1.0
-        assert 0.0 <= p_arrival_45 <= 1.0
+        await repo.session.execute(
+            __import__("sqlalchemy").text(
+                "UPDATE readiness_reports SET count=0 WHERE facility_id=:facility_id"
+            ),
+            {"facility_id": facility.id},
+        )
+        full_arrival, _, _, _ = await repo.calculate_p_arrival(
+            facility.id,
+            "CATH_LAB_SLOT",
+            eta_minutes=15,
+            server_time=server_time,
+        )
+        assert full_arrival == pytest.approx(0.275)
 
     @pytest.mark.asyncio
     async def test_old_report_converges_to_prior(self, db_session, facility):
@@ -151,4 +170,5 @@ class TestReadinessForecast:
 
         assert quality == "UNKNOWN"
         assert source == "NO_REPORT"
+        assert observed_at is None
         assert p_arrival == 0.5  # Prior

@@ -16,7 +16,7 @@
   "detection_retriage_minutes": 10,
   "hold_initial_min_seconds": 1200,
   "hold_eta_buffer_seconds": 600,
-  "hold_max_seconds": 7200,
+  "hold_max_seconds": 3600,
   "request_timeout_seconds": 60,
   "offer_ttl_seconds": 60,
   "readiness_decay_lambda": 0.02,

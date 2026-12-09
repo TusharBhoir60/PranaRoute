@@ -1,5 +1,7 @@
 """ETT calculation tests - T03."""
 
+import pytest
+
 from app.repositories.readiness import calculate_ett
 
 
@@ -8,27 +10,14 @@ class TestETTCalculation:
 
     def test_known_ett_example(self):
         """Test the known ETT example from MASTER_PLAN section 5."""
-        # Hospital A: travel 11 min, ready 55%, door 3 min
-        # Hospital B: travel 16 min, ready 95%, door 3 min
-        # Additional failure delay 45 min
-
-        # Hospital A
-        travel_a = 11
-        door_a = 3
-        p_a = 0.55
-
-        success_a, failure_a, ett_a, has_fallback_a = calculate_ett(
-            travel_minutes=travel_a,
-            door_minutes=door_a,
-            p_arrival=p_a,
-            fallback_travel_minutes=None,
-            fallback_door_minutes=None,
-        )
-
-        assert success_a == 14  # 11 + 3
-        assert failure_a is None  # no fallback
-        assert ett_a is None  # no fallback -> unresolved
-        assert has_fallback_a is False
+        for penalty, expected_a, expected_b in (
+            (45, 34.25, 21.25),
+            (12.5, 19.625, 19.625),
+            (10, 18.5, 19.5),
+        ):
+            # The synthetic example has equivalent failure = success + penalty.
+            assert calculate_ett(11, 3, 0.55, penalty, 3, 0)[2] == pytest.approx(expected_a)
+            assert calculate_ett(16, 3, 0.95, penalty, 3, 0)[2] == pytest.approx(expected_b)
 
     def test_ett_with_fallback(self):
         """ETT with fallback facility."""
@@ -51,7 +40,7 @@ class TestETTCalculation:
         # = 16 + 10 + 20 + 3 = 49
         assert failure == 49
         # ett = p*success + (1-p)*failure = 0.95*19 + 0.05*49 = 18.05 + 2.45 = 20.5
-        assert ett == 21  # rounded half up
+        assert ett == pytest.approx(20.5)
         assert has_fallback is True
 
     def test_no_backup_unresolved_risk(self):
@@ -91,7 +80,7 @@ class TestETTCalculation:
         # Note: door time is NOT double-counted in failure branch
         assert failure == 40
         # ett = 0.8*13 + 0.2*40 = 10.4 + 8.0 = 18.4
-        assert ett == 18
+        assert ett == pytest.approx(18.4)
 
     def test_deterministic_tie_breaking_order(self):
         """Tie-breaking: ETT first, then travel, then facility ID."""

@@ -9,7 +9,7 @@ connections).
 import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select, text
@@ -20,6 +20,8 @@ from app.core.clock import get_server_time_utc
 from app.core.errors import (
     CapacityConflictError,
     HoldExpiredError,
+    IdempotencyMismatchError,
+    InvalidInputError,
     InvalidTransitionError,
     RequestExpiredError,
     StaleVersionError,
@@ -32,13 +34,22 @@ from app.models.coordination import (
     RequestKind,
     RequestState,
 )
-from app.models.facility import Facility, OperationalStatus, ResourceCapacity
-from app.models.incident import ClinicalPayload, Incident, IncidentState
+from app.models.facility import Capability, Facility, OperationalStatus, ResourceCapacity
+from app.models.incident import ClinicalPayload, Incident, IncidentState, RankSnapshot
 from app.models.user import Crew, User, UserRole
 from app.repositories.coordination import CoordinationRepository
 from app.schemas.hold import HoldRenewRequest
-from app.schemas.request import RequestAcceptRequest
+from app.schemas.hospital import ReadinessReportRequest
+from app.schemas.incident import IncidentDiversionRequest
+from app.schemas.request import (
+    AlternateOfferAcceptRequest,
+    AlternateOfferHospitalAcceptRequest,
+    RequestAcceptRequest,
+    RequestRejectRequest,
+)
 from app.services.coordination import CoordinationService
+from app.services.incident import IncidentService
+from app.services.readiness import ReadinessService
 
 BUNDLE = {"CATH_LAB_SLOT": 1, "MONITORED_BED": 1, "RECEIVING_BAY": 1}
 
@@ -50,8 +61,21 @@ async def _make_request(
     *,
     bundle: dict | None = None,
     expires_in_seconds: int = 60,
+    eta_minutes: int | None = 25,
 ) -> Request:
     """Create a pending selected request for an incident."""
+    incident.destination_facility_id = facility.id
+    snapshot = RankSnapshot(
+        incident_id=incident.id,
+        destination_revision=incident.destination_revision,
+        input_version_refs={},
+        ruleset_version="test",
+        policy_version="test",
+        ranked=[{"facility_id": str(facility.id), "travel_minutes": eta_minutes}],
+        excluded=[],
+    )
+    session.add(snapshot)
+    await session.flush()
     request = Request(
         incident_id=incident.id,
         facility_id=facility.id,
@@ -59,6 +83,7 @@ async def _make_request(
         state=RequestState.PENDING,
         kind=RequestKind.SELECTED,
         bundle=bundle if bundle is not None else dict(BUNDLE),
+        rank_snapshot_id=snapshot.id,
         expires_at=datetime.now(timezone.utc) + timedelta(seconds=expires_in_seconds),
         version=1,
     )
@@ -396,15 +421,40 @@ class TestIdempotencyAndLateAccept:
 
         assert result1 == result2
 
+        with pytest.raises(IdempotencyMismatchError):
+            await service.accept_request(
+                request.id,
+                RequestAcceptRequest(
+                    expected_request_version=2,
+                    expected_destination_revision=incident_en_route.destination_revision,
+                ),
+                hospital_user,
+                idempotency_key,
+            )
+
         holds = await db_session.execute(
             text("SELECT COUNT(*) FROM holds WHERE incident_id = :incident_id"),
             {"incident_id": incident_en_route.id},
         )
         assert holds.scalar() == 1
 
+        hold_events = await db_session.scalar(
+            text(
+                "SELECT COUNT(*) FROM incident_events WHERE incident_id = :incident_id AND event_type = 'hold.created'"
+            ),
+            {"incident_id": incident_en_route.id},
+        )
+        assert hold_events == 1
+
+    @pytest.mark.parametrize("wrong_revision", [False, True])
     @pytest.mark.asyncio
     async def test_stale_version_reject(
-        self, db_session, incident_en_route, facility, hospital_user
+        self,
+        db_session,
+        incident_en_route,
+        facility,
+        hospital_user,
+        wrong_revision,
     ):
         """T06: a stale request version never allocates."""
         request = await _make_request(db_session, incident_en_route, facility)
@@ -414,8 +464,9 @@ class TestIdempotencyAndLateAccept:
             await service.accept_request(
                 request_id=request.id,
                 data=RequestAcceptRequest(
-                    expected_request_version=99,
-                    expected_destination_revision=incident_en_route.destination_revision,
+                    expected_request_version=1 if wrong_revision else 99,
+                    expected_destination_revision=incident_en_route.destination_revision
+                    + int(wrong_revision),
                 ),
                 actor=hospital_user,
                 idempotency_key=f"idem-{uuid4()}",
@@ -426,6 +477,40 @@ class TestIdempotencyAndLateAccept:
             {"incident_id": incident_en_route.id},
         )
         assert holds.scalar() == 0
+
+    @pytest.mark.parametrize(
+        ("eta", "expected_duration"), [(8, 1200), (25, 2100), (50, 3600), (51, None), (None, None)]
+    )
+    @pytest.mark.asyncio
+    async def test_hold_expiry_uses_persisted_rank_eta(
+        self,
+        db_session,
+        incident_en_route,
+        facility,
+        hospital_user,
+        eta,
+        expected_duration,
+    ):
+        request = await _make_request(db_session, incident_en_route, facility, eta_minutes=eta)
+        service = CoordinationService(db_session)
+        data = RequestAcceptRequest(
+            expected_request_version=request.version,
+            expected_destination_revision=request.destination_revision,
+        )
+        if expected_duration is None:
+            with pytest.raises(InvalidInputError):
+                await service.accept_request(request.id, data, hospital_user, str(uuid4()))
+            assert (
+                await service.coord_repo.get_active_hold_for_incident(incident_en_route.id) is None
+            )
+        else:
+            start = await get_server_time_utc(db_session)
+            response = await service.accept_request(request.id, data, hospital_user, str(uuid4()))
+            hold = await db_session.get(Hold, UUID(response["hold_id"]))
+            finish = await get_server_time_utc(db_session)
+            assert hold.expires_at.isoformat() == response["expires_at"]
+            assert start + timedelta(seconds=expected_duration) <= hold.expires_at
+            assert hold.expires_at <= finish + timedelta(seconds=expected_duration)
 
     @pytest.mark.asyncio
     async def test_late_accept_rejected(
@@ -535,40 +620,302 @@ class TestExpiryAndHandover:
 class TestFallbackAndDiversion:
     """T09/T10: fallback offers never move the vehicle; diversion needs no hold."""
 
+    @pytest.mark.parametrize("expired", [True, False])
     @pytest.mark.asyncio
-    async def test_timeout_reject_fallback_offer(self, db_session, incident_en_route, facility):
-        """T09: a timed-out request does not change the crew destination."""
-        request = await _make_request(
-            db_session, incident_en_route, facility, expires_in_seconds=-1
+    async def test_timeout_or_reject_requires_both_alt_hospital_and_crew(
+        self,
+        db_session,
+        incident_en_route,
+        facility,
+        hospital_user,
+        crew_user,
+        expired,
+    ):
+        """T09: a fallback creates no hold until hospital assent and crew confirmation."""
+        incident_en_route.location_ref = "Andheri Station, Mumbai"
+        facility.fixture_key = "HOSP_001"
+        alternate = Facility(
+            fixture_key="HOSP_002",
+            display_name="Alternate synthetic facility",
+            lat=facility.lat,
+            lon=facility.lon,
+            stabilization_status=facility.stabilization_status,
+            simulated=True,
         )
-
-        repo = CoordinationRepository(db_session)
-        await repo.update_request_state(request, RequestState.TIMED_OUT)
-
-        incident = await db_session.get(Incident, incident_en_route.id)
-        assert incident.destination_revision == incident_en_route.destination_revision
-        assert incident.destination_facility_id is None
-
-    @pytest.mark.asyncio
-    async def test_safety_diversion_without_hold(self, db_session, incident_en_route, facility):
-        """T10: safety diversion is allowed without any software hold."""
-        incident = await db_session.get(Incident, incident_en_route.id)
-
-        incident.destination_facility_id = facility.id
-        incident.destination_revision += 1
-        incident.state_version += 1
+        db_session.add(alternate)
         await db_session.flush()
-
-        holds = await db_session.execute(
-            text("SELECT COUNT(*) FROM holds WHERE incident_id = :incident_id"),
-            {"incident_id": incident_en_route.id},
+        capability = facility.capabilities[0]
+        db_session.add(
+            Capability(
+                facility_id=alternate.id,
+                service_code="CATH_LAB",
+                exists_status=capability.exists_status,
+                staffed_status=capability.staffed_status,
+                equipment_status=capability.equipment_status,
+                operational_status=capability.operational_status,
+                source=capability.source,
+                observed_at=capability.observed_at,
+            )
         )
-        assert holds.scalar() == 0
-        assert incident.destination_revision == 1
+        db_session.add_all(
+            [
+                ResourceCapacity(
+                    facility_id=alternate.id,
+                    resource_type=resource_type,
+                    staffed_free_count=1,
+                    operational_status=OperationalStatus.OPEN,
+                    observed_at=datetime.now(timezone.utc),
+                )
+                for resource_type in BUNDLE
+            ]
+        )
+        receiving_user = User(
+            login=f"alternate-{uuid4()}",
+            password_hash="synthetic",
+            role=UserRole.HOSPITAL,
+            facility_id=alternate.id,
+            active=True,
+        )
+        db_session.add(receiving_user)
+        pending = await _make_request(
+            db_session, incident_en_route, facility, expires_in_seconds=-1 if expired else 60
+        )
+        old_revision = incident_en_route.destination_revision
+        service = CoordinationService(db_session)
+        if expired:
+            await service.expire_request(pending.id)
+            assert pending.state == RequestState.TIMED_OUT
+        else:
+            await service.reject_request(
+                pending.id,
+                RequestRejectRequest(
+                    expected_request_version=pending.version,
+                    expected_destination_revision=old_revision,
+                    reason="CAPACITY_UNAVAILABLE",
+                ),
+                hospital_user,
+                str(uuid4()),
+            )
+            assert pending.state == RequestState.REJECTED
+
+        offer = await service.coord_repo.get_pending_request_for_incident(incident_en_route.id)
+        assert offer is not None and offer.facility_id == alternate.id
+        assert offer.kind == RequestKind.ALTERNATE
+        assert offer.state == RequestState.PENDING
+        assert pending.facility_id == incident_en_route.destination_facility_id
+        with pytest.raises(InvalidTransitionError):
+            await service.accept_alternate_offer(
+                offer.id,
+                AlternateOfferAcceptRequest(
+                    expected_request_version=offer.version,
+                    expected_destination_revision=old_revision,
+                ),
+                crew_user,
+                str(uuid4()),
+            )
+
+        await service.hospital_accept_alternate_offer(
+            offer.id,
+            AlternateOfferHospitalAcceptRequest(
+                expected_request_version=offer.version,
+                expected_destination_revision=old_revision,
+            ),
+            receiving_user,
+            str(uuid4()),
+        )
+        assert offer.state == RequestState.ACCEPTED_OFFER
+        assert incident_en_route.destination_facility_id == facility.id
+        assert incident_en_route.destination_revision == old_revision
+        assert await service.coord_repo.get_active_hold_for_incident(incident_en_route.id) is None
+
+        response = await service.accept_alternate_offer(
+            offer.id,
+            AlternateOfferAcceptRequest(
+                expected_request_version=offer.version,
+                expected_destination_revision=old_revision,
+            ),
+            crew_user,
+            str(uuid4()),
+        )
+        hold = await service.coord_repo.get_active_hold_for_incident(incident_en_route.id)
+        assert str(hold.id) == response["hold_id"]
+        assert hold.facility_id == alternate.id
+        assert incident_en_route.destination_facility_id == alternate.id
+        assert incident_en_route.destination_revision == old_revision + 1
+        assert offer.state == RequestState.ACCEPTED_HELD
+        assert offer.kind == RequestKind.SELECTED
+        assert offer.destination_revision == incident_en_route.destination_revision
+
+    @pytest.mark.asyncio
+    async def test_safety_diversion_without_hold(
+        self,
+        db_session,
+        incident_en_route,
+        facility,
+        facility_no_cath,
+        crew_user,
+    ):
+        """T10: diversion cancels an old pending request and does not require a new hold."""
+        pending = await _make_request(db_session, incident_en_route, facility)
+        old_revision = incident_en_route.destination_revision
+        service = IncidentService(db_session)
+        data = IncidentDiversionRequest(
+            facility_id=facility_no_cath.id,
+            expected_state_version=incident_en_route.state_version,
+            expected_destination_revision=old_revision,
+            reason="SAFETY_DIVERSION",
+        )
+        key = str(uuid4())
+        result = await service.divert(incident_en_route.id, data, crew_user, key)
+        replay = await service.divert(incident_en_route.id, data, crew_user, key)
+        assert (
+            result.destination_facility_id == replay.destination_facility_id == facility_no_cath.id
+        )
+        assert result.destination_revision == replay.destination_revision == old_revision + 1
+        assert pending.state == RequestState.CANCELLED
+        assert await service.coord_repo.get_active_hold_for_incident(incident_en_route.id) is None
 
 
 class TestCapacityDropRace:
     """T07: a capacity drop flags affected holds at risk without revoking them."""
+
+    @pytest.mark.parametrize("expires_during_wait", [False, True])
+    @pytest.mark.asyncio
+    async def test_accept_rechecks_after_a_real_capacity_lock_wait(
+        self,
+        test_engine,
+        expires_during_wait,
+    ):
+        """Exercise actual writer contention and server expiry through independent PG connections."""
+        async with AsyncSession(test_engine, expire_on_commit=False) as setup:
+            facility = Facility(
+                fixture_key=f"RACE_{uuid4()}",
+                display_name="Synthetic race facility",
+                lat=Decimal("19"),
+                lon=Decimal("72"),
+                simulated=True,
+            )
+            crew = Crew(demo_label=f"Race crew {uuid4()}")
+            setup.add_all((facility, crew))
+            await setup.flush()
+            actor = User(
+                login=f"race-{uuid4()}",
+                password_hash="synthetic",
+                role=UserRole.HOSPITAL,
+                facility_id=facility.id,
+                active=True,
+            )
+            incident = Incident(
+                crew_id=crew.id,
+                state=IncidentState.EN_ROUTE,
+                location_ref="No fixture route",
+                simulated=True,
+            )
+            setup.add_all((actor, incident))
+            await setup.flush()
+            now = await get_server_time_utc(setup)
+            setup.add(
+                ClinicalPayload(
+                    incident_id=incident.id,
+                    pathway_code="STEMI_SUSPECTED",
+                    acuity_code="RED",
+                    observed_at=now,
+                )
+            )
+            setup.add_all(
+                [
+                    ResourceCapacity(
+                        facility_id=facility.id,
+                        resource_type=resource,
+                        staffed_free_count=1,
+                        operational_status=OperationalStatus.OPEN,
+                        observed_at=now,
+                    )
+                    for resource in BUNDLE
+                ]
+            )
+            request = await _make_request(
+                setup, incident, facility, expires_in_seconds=5 if expires_during_wait else 60
+            )
+            await setup.commit()
+
+        try:
+            async with (
+                AsyncSession(test_engine, expire_on_commit=False) as writer,
+                AsyncSession(test_engine, expire_on_commit=False) as accepter,
+            ):
+                await CoordinationRepository(writer).lock_capacities_for_bundle(
+                    facility.id, ["CATH_LAB_SLOT"]
+                )
+                pid = await accepter.scalar(text("SELECT pg_backend_pid()"))
+                acceptance = asyncio.create_task(
+                    CoordinationService(accepter).accept_request(
+                        request.id,
+                        RequestAcceptRequest(
+                            expected_request_version=request.version,
+                            expected_destination_revision=request.destination_revision,
+                        ),
+                        actor,
+                        str(uuid4()),
+                    )
+                )
+
+                async def wait_for_blocked() -> None:
+                    async with AsyncSession(test_engine) as observer:
+                        while not await observer.scalar(
+                            text("SELECT cardinality(pg_blocking_pids(:pid)) > 0"),
+                            {"pid": pid},
+                        ):
+                            if acceptance.done():
+                                pytest.fail(
+                                    "Acceptance completed before contending for a capacity lock"
+                                )
+                            await asyncio.sleep(0.01)
+
+                try:
+                    await asyncio.wait_for(wait_for_blocked(), 4)
+                    if expires_during_wait:
+                        remaining = (
+                            request.expires_at - await get_server_time_utc(writer)
+                        ).total_seconds()
+                        await writer.execute(
+                            text("SELECT pg_sleep(:seconds)"), {"seconds": max(0.0, remaining)}
+                        )
+                        await writer.commit()
+                    else:
+                        await ReadinessService(writer).submit_readiness(
+                            facility.id,
+                            ReadinessReportRequest(
+                                resource_type="CATH_LAB_SLOT",
+                                source_event_id=str(uuid4()),
+                                expected_capacity_version=1,
+                                observed_at=await get_server_time_utc(writer),
+                                count=0,
+                                operational_status=OperationalStatus.CLOSED,
+                            ),
+                            actor,
+                        )
+                    with pytest.raises(
+                        RequestExpiredError if expires_during_wait else CapacityConflictError
+                    ):
+                        await asyncio.wait_for(acceptance, 5)
+                finally:
+                    if not acceptance.done():
+                        acceptance.cancel()
+                        await asyncio.gather(acceptance, return_exceptions=True)
+
+                assert (
+                    await CoordinationRepository(accepter).get_active_hold_for_incident(incident.id)
+                    is None
+                )
+                state = await accepter.scalar(select(Request.state).where(Request.id == request.id))
+                assert state == (
+                    RequestState.TIMED_OUT
+                    if expires_during_wait
+                    else RequestState.CAPACITY_CONFLICT
+                )
+        finally:
+            await _cleanup(test_engine, facility.id, crew.id, [actor.id])
 
     @pytest.mark.asyncio
     async def test_capacity_drop_flags_at_risk(self, db_session, incident_en_route, facility):

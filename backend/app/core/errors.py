@@ -290,8 +290,10 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
 
 async def generic_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Handle unexpected exceptions."""
-    correlation_id = request.headers.get("X-Correlation-ID", "unknown")
-    logger.exception("Unhandled exception", correlation_id=correlation_id, error=str(exc))
+    correlation_id = getattr(request.state, "correlation_id", "unknown")
+    logger.error(
+        "Unhandled exception", correlation_id=correlation_id, error_type=type(exc).__name__
+    )
 
     error_detail = ErrorDetail(
         code=ErrorCode.TRANSIENT_FAILURE,

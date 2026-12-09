@@ -46,6 +46,9 @@ jobs:
           cd backend
           ruff format --check app/ migrations/ scripts/ tests/
 
+      - name: Verify deployment configuration
+        run: python deploy/check_config.py
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
@@ -166,6 +169,82 @@ jobs:
           cd apps/web
           npm run build
 
+  browser-acceptance:
+    name: Browser Acceptance (Full Stack)
+    needs: lint-and-typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      APP_ENV: demo
+      ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      # Exercise a percent-encoded byte in the disposable migration password.
+      ALEMBIC_DATABASE_URL: postgresql+psycopg://pranaroute:%63hangeme@localhost:5432/pranaroute_test
+      VITE_FIXTURE_PREVIEW: 'false'
+      VITE_SHOW_MODE_TOGGLE: 'false'
+      VITE_DEMO_MODE: 'true'
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ${{ env.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
+          POSTGRES_DB: ${{ env.POSTGRES_DB }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pranaroute -d pranaroute_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Migrate and seed the disposable browser database
+        working-directory: backend
+        run: |
+          python -m pip install -r requirements.txt
+          python -m alembic upgrade head
+          python -m app.cli.seed
+          python -m app.cli.seed
+
+      - name: Start FastAPI
+        working-directory: backend
+        run: |
+          export SECRET_KEY="$(openssl rand -hex 32)"
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > "${RUNNER_TEMP}/pranaroute-api.log" 2>&1 &
+          curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-connrefused http://localhost:8000/health
+
+      - name: Install frontend and Chromium
+        working-directory: apps/web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Run Playwright acceptance
+        working-directory: apps/web
+        run: npx playwright test
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pranaroute-browser-diagnostics
+          retention-days: 7
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+            ${{ runner.temp }}/pranaroute-api.log
+
   secret-check:
     name: Secret & Safety Check
     runs-on: ubuntu-latest
@@ -205,7 +284,8 @@ jobs:
       - name: Build backend image
         uses: docker/build-push-action@v5
         with:
-          context: ./backend
+          context: .
+          file: backend/Dockerfile
           load: true
           tags: pranaroute-api:test
 

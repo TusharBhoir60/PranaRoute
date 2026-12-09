@@ -1,9 +1,11 @@
 import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig } from 'axios'
 import { DEMO_INCIDENTS, DEMO_HOSPITALS, DEMO_RANKED, DEMO_EXCLUDED, DEMO_USER } from '@/data/fixtures'
-import { Incident, RankResponse, EventsListResponse, IncidentEvent } from '@/api/types'
+import type {
+  CrewSummary, ErrorResponse, EventsListResponse, Hospital, HospitalRequestListItem, Incident, IncidentSnapshot, PreAlert, RankResponse,
+  Request, RequestAcceptRequest, RequestRejectRequest, User,
+} from '@/api/types'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api/v1'
-const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL || 'ws://localhost:8000'
 
 /**
  * Connection mode for the API client.
@@ -17,7 +19,9 @@ export type ConnectionMode = 'backend' | 'preview'
  * Defaults to 'backend' - fixture preview must be explicitly enabled.
  */
 function getInitialMode(): ConnectionMode {
-  // Only use preview mode if explicitly set via env var
+  const modeOverride = typeof window !== 'undefined' && import.meta.env.VITE_SHOW_MODE_TOGGLE === 'true'
+    ? window.sessionStorage.getItem('pranaroute-mode') : null
+  if (modeOverride === 'preview' || modeOverride === 'backend') return modeOverride
   if (import.meta.env.VITE_FIXTURE_PREVIEW === 'true') {
     return 'preview'
   }
@@ -40,10 +44,9 @@ export class ApiError extends Error {
 
   static fromAxiosError(error: AxiosError): ApiError {
     const status = error.response?.status ?? null
-    const data = error.response?.data as { code?: string; detail?: string; message?: string } | undefined
-    const code = data?.code ?? null
-    const message = data?.detail ?? data?.message ?? error.message ?? 'Unknown error'
-    return new ApiError(message, status, code, data)
+    const data = error.response?.data as Partial<ErrorResponse> & { detail?: unknown } | undefined
+    const fallback = typeof data?.detail === 'string' ? data.detail : error.message
+    return new ApiError(data?.error?.message ?? fallback, status, data?.error?.code ?? null, data?.error?.details)
   }
 
   /** True if the error indicates a stale/disconnected state that requires recovery */
@@ -70,12 +73,15 @@ export class ApiError extends Error {
 /**
  * Connection state for UI indicators.
  */
+export type IncidentTransport = 'idle' | 'connecting' | 'live' | 'polling' | 'disconnected'
+
 export interface ConnectionState {
   mode: ConnectionMode
   connected: boolean
   lastSync: Date | null
   stale: boolean
   error: ApiError | null
+  incidentTransport: IncidentTransport
 }
 
 /**
@@ -93,9 +99,9 @@ export interface ConnectionState {
  */
 export class ApiClient {
   private client: AxiosInstance
-  private csrfToken: string | null = null
   private mode: ConnectionMode
   private connectionState: ConnectionState
+  private unauthorizedListeners = new Set<() => void>()
   private stateListeners: Set<(state: ConnectionState) => void> = new Set()
 
   constructor(initialMode?: ConnectionMode) {
@@ -106,6 +112,7 @@ export class ApiClient {
       lastSync: null,
       stale: false,
       error: null,
+      incidentTransport: 'idle',
     }
 
     this.client = axios.create({
@@ -117,13 +124,13 @@ export class ApiClient {
       timeout: 10000,
     })
 
-    // Request interceptor for idempotency key and CSRF
     this.client.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-      if (['post', 'put', 'patch', 'delete'].includes(config.method || '')) {
-        config.headers['Idempotency-Key'] = crypto.randomUUID()
-      }
-      if (this.csrfToken && ['post', 'put', 'patch', 'delete'].includes(config.method || '')) {
-        config.headers['X-CSRF-Token'] = this.csrfToken
+      if (['post', 'put', 'patch', 'delete'].includes(config.method ?? '')) {
+        if (!config.headers.has('Idempotency-Key')) {
+          config.headers.set('Idempotency-Key', crypto.randomUUID())
+        }
+        const csrf = document.cookie.split('; ').find((cookie) => cookie.startsWith('pranaroute_csrf='))
+        if (csrf) config.headers.set('X-CSRF-Token', csrf.slice('pranaroute_csrf='.length))
       }
       return config
     })
@@ -135,10 +142,15 @@ export class ApiClient {
         return response
       },
       async (error: AxiosError) => {
+        if (axios.isCancel(error)) return Promise.reject(error)
+        if (error.response?.status === 401 && !['/auth/login', '/auth/me'].includes(error.config?.url ?? '')) {
+          this.unauthorizedListeners.forEach((listener) => listener())
+        }
         const apiError = ApiError.fromAxiosError(error)
+        const unreachable = apiError.isNetworkError || (apiError.status ?? 0) >= 500
         this.updateConnectionState({
-          connected: false,
-          stale: apiError.isStale,
+          connected: !unreachable,
+          stale: unreachable,
           error: apiError,
         })
         // In backend mode, ALWAYS propagate the error
@@ -167,29 +179,33 @@ export class ApiClient {
     return () => this.stateListeners.delete(listener)
   }
 
+  onUnauthorized(listener: () => void): () => void {
+    this.unauthorizedListeners.add(listener)
+    return () => this.unauthorizedListeners.delete(listener)
+  }
+
   /** Get current connection state */
   getConnectionState(): ConnectionState {
     return { ...this.connectionState }
   }
 
-  /** Switch connection mode at runtime (e.g., user toggles preview) */
-  setMode(mode: ConnectionMode) {
-    this.mode = mode
-    this.updateConnectionState({ mode })
+  setIncidentTransport(incidentTransport: IncidentTransport) {
+    this.updateConnectionState({ incidentTransport })
   }
 
-  /** Current connection mode */
+  /** Switch connection mode in a fresh application session. */
+  setMode(mode: ConnectionMode) {
+    if (import.meta.env.VITE_SHOW_MODE_TOGGLE !== 'true') return
+    window.sessionStorage.setItem('pranaroute-mode', mode)
+    window.location.reload()
+  }
+
   get currentMode(): ConnectionMode {
     return this.mode
   }
 
-  /** Whether we're in explicit preview mode */
   get isPreviewMode(): boolean {
     return this.mode === 'preview'
-  }
-
-  setCsrfToken(token: string) {
-    this.csrfToken = token
   }
 
   // ===== Preview mode fixture handlers (GET only) =====
@@ -253,23 +269,22 @@ export class ApiClient {
 
   // ===== Auth =====
 
-  async login(login: string, password: string) {
-    if (this.mode === 'preview') {
-      return { access_token: 'demo-token', token_type: 'bearer', expires_in: 28800, user: DEMO_USER, demo_mode: true }
-    }
-    const response = await this.client.post('/auth/login', { login, password })
+  async login(login: string, password: string): Promise<{ user: User }> {
+    if (this.mode === 'preview') return { user: await this.getMe() }
+    const response = await this.client.post('/auth/login', { login, password }, {
+      headers: { 'X-Session-Mode': 'cookie' },
+    })
     return response.data
   }
 
   async logout() {
-    if (this.mode === 'preview') return { message: 'Logged out' }
-    const response = await this.client.post('/auth/logout')
-    return response.data
+    if (this.mode === 'preview') return
+    await this.client.post('/auth/logout')
   }
 
-  async getMe() {
-    if (this.mode === 'preview') return DEMO_USER
-    const response = await this.client.get('/auth/me')
+  async getMe(signal?: AbortSignal): Promise<User> {
+    if (this.mode === 'preview') return { ...DEMO_USER, crew_id: DEMO_INCIDENTS[0].crew_id, crew_label: 'Ambulance 101' }
+    const response = await this.client.get('/auth/me', { signal })
     return response.data
   }
 
@@ -309,6 +324,11 @@ export class ApiClient {
     }
     const response = await this.client.get('/incidents', { params })
     return response.data
+  }
+
+  async listCrews(): Promise<CrewSummary[]> {
+    this.requireBackend()
+    return (await this.client.get<CrewSummary[]>('/incidents/crews')).data
   }
 
   async getIncident(id: string) {
@@ -390,14 +410,43 @@ export class ApiClient {
 
   async acceptRequest(requestId: string, data: any) {
     if (this.mode === 'preview') return { request_id: requestId, state: 'ACCEPTED_HELD' }
-    const response = await this.client.post(`/requests/${requestId}/accept`, data)
+    const response = await this.client.post(`/incidents/requests/${requestId}/accept`, data)
     return response.data
   }
 
   async rejectRequest(requestId: string, data: any) {
     if (this.mode === 'preview') return { id: requestId, state: 'REJECTED' }
-    const response = await this.client.post(`/requests/${requestId}/reject`, data)
+    const response = await this.client.post(`/incidents/requests/${requestId}/reject`, data)
     return response.data
+  }
+
+  async divertIncident(incidentId: string, data: {
+    facility_id: string
+    expected_state_version: number
+    expected_destination_revision: number
+    reason: string
+  }) {
+    this.requireBackend()
+    return (await this.client.post<Incident>(`/incidents/${incidentId}/diversion`, data)).data
+  }
+
+  async acceptAlternate(requestId: string, data: RequestAcceptRequest) {
+    this.requireBackend()
+    return (await this.client.post(`/incidents/requests/${requestId}/accept-alternate`, data)).data
+  }
+
+  async acceptAlternateHospital(requestId: string, data: RequestAcceptRequest) {
+    this.requireBackend()
+    return (await this.client.post<Request>(`/incidents/requests/${requestId}/accept-alternate-hospital`, data)).data
+  }
+
+  async rejectAlternateHospital(requestId: string, data: RequestRejectRequest) {
+    this.requireBackend()
+    return (await this.client.post<Request>(`/incidents/requests/${requestId}/reject-alternate-hospital`, data)).data
+  }
+
+  private requireBackend() {
+    if (this.mode === 'preview') throw new ApiError('Connect to the backend to perform this action.', null, null)
   }
 
   // ===== Holds =====
@@ -416,13 +465,13 @@ export class ApiClient {
 
   // ===== Hospitals =====
 
-  async listHospitals() {
+  async listHospitals(): Promise<Hospital[]> {
     if (this.mode === 'preview') return DEMO_HOSPITALS
     const response = await this.client.get('/hospitals')
     return response.data
   }
 
-  async getHospital(id: string) {
+  async getHospital(id: string): Promise<Hospital> {
     if (this.mode === 'preview') {
       const hospital = DEMO_HOSPITALS.find((h) => h.id === id)
       if (hospital) return hospital
@@ -438,7 +487,7 @@ export class ApiClient {
     return response.data
   }
 
-  async listHospitalRequests(facilityId: string, state?: string) {
+  async listHospitalRequests(facilityId: string, state?: string): Promise<HospitalRequestListItem[]> {
     if (this.mode === 'preview') return []
     const response = await this.client.get(`/hospitals/${facilityId}/requests`, { params: { state } })
     return response.data
@@ -458,22 +507,37 @@ export class ApiClient {
    * Get authoritative incident snapshot for recovery after disconnect.
    * Returns the full incident state with current event sequence watermark.
    */
-  async getSnapshot(incidentId: string): Promise<{
-    incident: Incident
-    events: IncidentEvent[]
-    next_sequence: number
-    snapshot_at: string
-  }> {
+  async getSnapshot(incidentId: string, signal?: AbortSignal): Promise<IncidentSnapshot> {
     if (this.mode === 'preview') {
+      const incident = DEMO_INCIDENTS.find((item) => item.id === incidentId)
+      if (!incident) throw new ApiError('Incident not found', 404, 'NOT_FOUND')
       return {
-        incident: DEMO_INCIDENTS[0],
+        incident,
         events: [],
         next_sequence: 1,
         snapshot_at: new Date().toISOString(),
+        active_hold: null,
+        requests: [],
+        latest_rank: null,
       }
     }
-    const response = await this.client.get(`/incidents/${incidentId}/snapshot`)
-    return response.data
+    return (await this.client.get<IncidentSnapshot>(`/incidents/${incidentId}/snapshot`, { signal })).data
+  }
+
+  async getPreAlert(incidentId: string) {
+    this.requireBackend()
+    return (await this.client.get<PreAlert>(`/incidents/${incidentId}/pre-alert`)).data
+  }
+
+  async getDemoEvidence() {
+    this.requireBackend()
+    return (await this.client.get<{
+      demo_mode: boolean
+      facility_count: number
+      event_counts: { event_type: string; count: number }[]
+      audit_count: number
+      scenarios: { id: string; name: string; description: string }[]
+    }>('/simulation/evidence')).data
   }
 
   // ===== Simulation =====
@@ -487,96 +551,3 @@ export class ApiClient {
 
 // Singleton instance for app-wide use
 export const api = new ApiClient()
-
-// ===== WebSocket Manager =====
-
-export class WebSocketManager {
-  private ws: WebSocket | null = null
-  private incidentId: string | null = null
-  private handlers: Map<string, (data: any) => void> = new Map()
-  private reconnectAttempts = 0
-  private maxReconnectAttempts = 5
-  private reconnectDelay = 1000
-  private mode: ConnectionMode
-
-  constructor(mode: ConnectionMode = getInitialMode()) {
-    this.mode = mode
-  }
-
-  setMode(mode: ConnectionMode) {
-    this.mode = mode
-  }
-
-  connect(incidentId: string, onMessage: (data: any) => void) {
-    this.incidentId = incidentId
-    this.handlers.set('message', onMessage)
-
-    if (this.mode === 'preview') {
-      console.log('[Preview Mode] Simulated WebSocket connected for incident', incidentId)
-      this.handlers.get('message')?.({
-        type: 'preview.connected',
-        incident_id: incidentId,
-        message: 'Preview mode WebSocket connected',
-      })
-      return
-    }
-
-    const wsUrl = `${WS_BASE_URL}/ws/incidents/${incidentId}`
-    this.ws = new WebSocket(wsUrl)
-
-    this.ws.onopen = () => {
-      console.log('WebSocket connected')
-      this.reconnectAttempts = 0
-    }
-
-    this.ws.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data)
-        this.handlers.get('message')?.(data)
-      } catch (e) {
-        console.error('Failed to parse WebSocket message', e)
-      }
-    }
-
-    this.ws.onclose = () => {
-      console.log('WebSocket disconnected')
-      this.attemptReconnect(onMessage)
-    }
-
-    this.ws.onerror = (error) => {
-      console.error('WebSocket error', error)
-    }
-  }
-
-  private attemptReconnect(onMessage: (data: any) => void) {
-    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      console.log('Max reconnect attempts reached')
-      return
-    }
-    this.reconnectAttempts++
-    const delay = this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1)
-    console.log(`Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts})`)
-    setTimeout(() => {
-      if (this.incidentId) {
-        this.connect(this.incidentId, onMessage)
-      }
-    }, delay)
-  }
-
-  disconnect() {
-    if (this.ws) {
-      this.ws.close()
-      this.ws = null
-    }
-    this.incidentId = null
-    this.handlers.clear()
-  }
-
-  send(data: any) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(data))
-    }
-  }
-}
-
-export const wsManager = new WebSocketManager()

@@ -25,7 +25,7 @@ async def get_current_user(
     user_id = get_current_user_id(request)
     user_repo = BaseRepository(User, db)
     user = await user_repo.get(user_id)
-    if not user:
+    if not user or not user.active:
         raise HTTPException(status_code=401, detail="User not found")
     return user
 

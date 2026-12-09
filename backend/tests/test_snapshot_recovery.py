@@ -8,9 +8,16 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from fastapi.testclient import TestClient
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from starlette.websockets import WebSocketDisconnect
 
+from app.api.v1 import events
 from app.core.auth import hash_password
+from app.core.config import settings
+from app.main import create_app
+from app.models.coordination import Hold, HoldState, Request, RequestKind, RequestState
 from app.models.events import IncidentEvent
 from app.models.facility import Facility, OperationalStatus, ResourceCapacity
 from app.models.incident import ClinicalPayload, Incident, IncidentState
@@ -49,6 +56,8 @@ async def _setup_snapshot(test_engine: AsyncEngine) -> dict:
             crew_id=crew.id,
             state=IncidentState.EN_ROUTE,
             location_ref="Synthetic Location, Mumbai",
+            state_version=4,
+            last_event_sequence=4,
             simulated=True,
         )
         session.add(incident)
@@ -92,6 +101,8 @@ async def _setup_snapshot(test_engine: AsyncEngine) -> dict:
 
         return {
             "incident_id": incident.id,
+            "facility_id": facility.id,
+            "user_id": user.id,
             "login": login,
         }
 
@@ -132,6 +143,7 @@ async def test_snapshot_returns_authoritative_state(client, test_engine):
     events = data["events"]
     assert len(events) == 4
     assert events[0]["event_type"] == "incident.created"
+    assert events[0]["payload"] == {}
     assert events[1]["event_type"] == "intake.confirmed"
     assert events[2]["event_type"] == "incident.en_route"
     assert events[3]["event_type"] == "ranking.updated"
@@ -197,31 +209,40 @@ async def test_snapshot_after_new_event(client, test_engine):
     data1 = response1.json()
     initial_next_seq = data1["next_sequence"]
 
-    # Add a new event by confirming destination
-    await client.post(
+    mutation = await client.post(
         f"/api/v1/incidents/{setup['incident_id']}/destination",
         json={
-            "facility_id": str(setup["incident_id"]),  # Will fail but event should be added
-            "expected_state_version": 5,  # This will fail but we just want to see sequence increment
-            "expected_destination_revision": 0,
+            "facility_id": str(setup["facility_id"]),
+            "expected_state_version": data1["incident"]["state_version"],
+            "expected_destination_revision": data1["incident"]["destination_revision"],
         },
         headers={
             "Authorization": f"Bearer {token}",
             "Idempotency-Key": f"dest-{uuid4()}",
+            "X-CSRF-Token": client.cookies["pranaroute_csrf"],
         },
     )
+    assert mutation.status_code == 200
 
-    # The destination change might fail, but let's check if a new event was added
-    # by getting the snapshot again
-    response3 = await client.get(
+    response = await client.get(
         f"/api/v1/incidents/{setup['incident_id']}/snapshot",
         headers={"Authorization": f"Bearer {token}"},
     )
-    assert response3.status_code == 200
-    data3 = response3.json()
+    assert response.status_code == 200
+    snapshot = response.json()
+    assert snapshot["next_sequence"] == initial_next_seq + 1
+    assert snapshot["events"][-1]["sequence"] == initial_next_seq
+    assert snapshot["events"][-1]["event_type"] == "destination.changed"
+    assert snapshot["incident"]["destination_facility_id"] == str(setup["facility_id"])
+    assert snapshot["active_hold"] is None
 
-    # Next sequence should be >= initial
-    assert data3["next_sequence"] >= initial_next_seq
+    timeline = await client.get(
+        f"/api/v1/incidents/{setup['incident_id']}/events",
+        params={"after": initial_next_seq - 1},
+    )
+    assert timeline.status_code == 200
+    assert timeline.json()["events"] == snapshot["events"][-1:]
+    assert timeline.json()["next_sequence"] == initial_next_seq
 
 
 @pytest.mark.asyncio
@@ -290,3 +311,137 @@ async def test_snapshot_empty_incident(client, test_engine):
     assert data["incident"]["id"] == str(return_data["incident_id"])
     assert data["events"] == []
     assert data["next_sequence"] == 1
+
+
+async def test_cookie_session_and_csrf_enforce_origin(client, test_engine, monkeypatch):
+    setup = await _setup_snapshot(test_engine)
+    monkeypatch.setattr(settings, "app_env", "staging")
+    origin = settings.allowed_origins[0]
+    base = "https://test"
+    session_login = await client.post(
+        f"{base}/api/v1/auth/login",
+        headers={"Origin": origin, "X-Session-Mode": "cookie"},
+        json={"login": setup["login"], "password": "demo123"},
+    )
+    assert session_login.status_code == 200
+    assert "access_token" not in session_login.json().keys()
+    assert session_login.headers["cache-control"] == "no-store"
+    cookies = {
+        first.split("=")[0]: {item.lower() for item in attrs}
+        for first, *attrs in (
+            cookie.split("; ") for cookie in session_login.headers.get_list("set-cookie")
+        )
+    }
+    assert {"httponly", "secure", "samesite=lax", "path=/"} <= cookies[settings.session_cookie_name]
+    assert {"secure", "samesite=lax", "path=/"} <= cookies["pranaroute_csrf"]
+    assert "httponly" not in cookies["pranaroute_csrf"]
+
+    me_url = f"{base}/api/v1/auth/me"
+    me = await client.get(me_url)
+    assert me.status_code == 200
+    assert me.json()["crew_label"].startswith("Ambulance ")
+
+    url = f"{base}/api/v1/auth/logout"
+    csrf = client.cookies["pranaroute_csrf"]
+    assert (await client.post(url, headers={"Origin": origin})).status_code == 403
+    assert (
+        await client.post(
+            url, headers={"Origin": "https://untrusted.example", "X-CSRF-Token": csrf}
+        )
+    ).status_code == 403
+    assert (await client.get(me_url)).status_code == 200
+    assert (
+        await client.post(url, headers={"Origin": origin, "X-CSRF-Token": csrf})
+    ).status_code == 200
+    assert (await client.get(me_url)).status_code == 401
+
+
+async def test_websocket_cookie_origin_and_live_membership(test_engine, monkeypatch):
+    setup = await _setup_snapshot(test_engine)
+    monkeypatch.setattr(events, "async_session_maker", async_sessionmaker(test_engine))
+    origin = settings.allowed_origins[0]
+    path = f"/api/v1/incidents/ws/{setup['incident_id']}"
+
+    client = TestClient(create_app())
+    with (
+        pytest.raises(WebSocketDisconnect),
+        client.websocket_connect(path, headers={"Origin": origin}),
+    ):
+        pass
+
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"login": setup["login"], "password": "demo123"},
+        headers={"X-Session-Mode": "cookie"},
+    )
+    assert login.status_code == 200
+    with (
+        pytest.raises(WebSocketDisconnect),
+        client.websocket_connect(path, headers={"Origin": "https://untrusted.example"}),
+    ):
+        pass
+
+    with client.websocket_connect(path, headers={"Origin": origin}) as socket:
+        assert socket.receive_json() == {
+            "type": "connected",
+            "incident_id": str(setup["incident_id"]),
+        }
+        socket.send_text("ping")
+        assert socket.receive_json() == {"type": "pong"}
+        async with async_sessionmaker(test_engine).begin() as db:
+            await db.execute(
+                update(CrewMember)
+                .where(CrewMember.user_id == setup["user_id"])
+                .values(active=False)
+            )
+        socket.send_text("ping")
+        with pytest.raises(WebSocketDisconnect) as closed:
+            socket.receive_json()
+        assert closed.value.code == 1008
+
+
+async def test_snapshot_exposes_risk_and_excludes_expired_hold_before_sweep(client, test_engine):
+    setup = await _setup_snapshot(test_engine)
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    now = datetime.now(timezone.utc)
+    async with sessions.begin() as db:
+        incident = await db.get(Incident, setup["incident_id"])
+        incident.destination_facility_id = setup["facility_id"]
+        request = Request(
+            incident_id=incident.id,
+            facility_id=incident.destination_facility_id,
+            destination_revision=incident.destination_revision,
+            state=RequestState.ACCEPTED_HELD,
+            kind=RequestKind.SELECTED,
+            bundle={"CATH_LAB_SLOT": 1},
+            expires_at=now + timedelta(minutes=1),
+        )
+        db.add(request)
+        await db.flush()
+        hold = Hold(
+            incident_id=incident.id,
+            facility_id=incident.destination_facility_id,
+            request_id=request.id,
+            state=HoldState.ACTIVE,
+            expires_at=now + timedelta(minutes=20),
+            risk_at_risk=True,
+        )
+        db.add(hold)
+
+    await _login(client, setup["login"])
+    url = f"/api/v1/incidents/{setup['incident_id']}/snapshot"
+    active = await client.get(url)
+    assert active.status_code == 200
+    assert active.json()["active_hold"]["id"] == str(hold.id)
+    assert active.json()["active_hold"]["at_risk"] is True
+
+    async with sessions.begin() as db:
+        await db.execute(
+            update(Hold).where(Hold.id == hold.id).values(expires_at=now - timedelta(seconds=1))
+        )
+    expired = await client.get(url)
+    assert expired.status_code == 200
+    assert expired.json()["active_hold"] is None
+    async with sessions() as db:
+        persisted_hold = await db.get(Hold, hold.id)
+        assert persisted_hold.state == HoldState.ACTIVE

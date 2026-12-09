@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import path from 'path'
 
 const isGitHubPages = process.env.GITHUB_PAGES === 'true'
+const apiTarget = process.env.PRANAROUTE_API_TARGET || 'http://localhost:8000'
 
 export default defineConfig({
   plugins: [react()],
@@ -17,12 +18,21 @@ export default defineConfig({
     host: true,
     proxy: {
       '/api': {
-        target: 'http://localhost:8000',
+        target: apiTarget,
+        changeOrigin: true,
+        ws: true,
+      },
+      '/docs': {
+        target: apiTarget,
         changeOrigin: true,
       },
-      '/ws': {
-        target: 'ws://localhost:8000',
-        ws: true,
+      '/openapi.json': {
+        target: apiTarget,
+        changeOrigin: true,
+      },
+      '/health': {
+        target: apiTarget,
+        changeOrigin: true,
       },
     },
   },

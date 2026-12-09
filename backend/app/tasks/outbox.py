@@ -82,11 +82,5 @@ async def outbox_worker(interval: float = 2.0):
         try:
             await process_outbox()
         except Exception:
-            # Log error but continue
-            logger.exception("Outbox worker error")
+            logger.warning("Could not send committed incident invalidations")
         await asyncio.sleep(interval)
-
-
-def start_outbox_worker(interval: float = 2.0):
-    """Start the outbox worker as a background task."""
-    return asyncio.create_task(outbox_worker(interval))

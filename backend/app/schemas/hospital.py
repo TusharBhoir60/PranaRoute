@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from app.models.coordination import RequestKind, RequestState
 from app.models.facility import (
@@ -90,8 +90,9 @@ class ReadinessReportRequest(BaseModel):
 
     resource_type: str = Field(..., max_length=50)
     source_event_id: str = Field(..., max_length=100)
-    source_version: int = 1
-    observed_at: datetime | None = None
+    source_version: int = Field(default=1, ge=1)
+    expected_capacity_version: int | None = Field(default=None, ge=1)
+    observed_at: AwareDatetime | None = None
     count: int | None = Field(default=None, ge=0)
     operational_status: OperationalStatus
     simulated: bool = True
@@ -115,6 +116,8 @@ class HospitalRequestListItem(BaseModel):
     destination_revision: int
     state: RequestState
     kind: RequestKind
+    version: int
+    reason_code: str | None = None
     bundle: dict[str, Any]
     expires_at: datetime
     offer_expires_at: datetime | None = None

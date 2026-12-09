@@ -1,81 +1,96 @@
-"""Simulation routes (admin only)."""
+"""Synthetic demo diagnostics scoped to administrators."""
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.guards import require_csrf_protection
 from app.core.auth import get_current_user_id
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.errors import ForbiddenError
-from app.models.user import User
-from app.repositories.base import BaseRepository
+from app.models.events import Audit, IncidentEvent
+from app.models.facility import Facility
+from app.models.incident import Incident
+from app.models.user import User, UserRole
 
 router = APIRouter(prefix="/simulation", tags=["simulation"])
 
 
-async def get_current_user(
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-) -> User:
-    """Get current authenticated user."""
-    user_id = get_current_user_id(request)
-    user_repo = BaseRepository(User, db)
-    user = await user_repo.get(user_id)
-    if not user:
-        raise HTTPException(status_code=401, detail="User not found")
-    return user
+class DemoScenario(BaseModel):
+    id: str
+    name: str
+    description: str
 
 
-def check_permission(user: User, permission: str) -> None:
-    """Check if user has permission."""
-    from app.core.auth import has_permission
+class EventCount(BaseModel):
+    event_type: str
+    count: int
 
-    if not has_permission(user.role.value, permission):
-        raise ForbiddenError(f"Permission denied: {permission}")
+
+class DemoEvidence(BaseModel):
+    demo_mode: bool
+    facility_count: int
+    event_counts: list[EventCount]
+    audit_count: int
+    scenarios: list[DemoScenario]
+
+
+SCENARIOS = [
+    DemoScenario(
+        id="baseline",
+        name="Intake to handover",
+        description="Start at Andheri Station, Mumbai. Request a ranked hospital, accept as its receiving team, then record arrival and handover.",
+    ),
+    DemoScenario(
+        id="timeout",
+        name="Request timeout",
+        description="Start at Andheri Station, Mumbai. Leave the first request unanswered for 60 seconds and review the alternate offer with dispatch.",
+    ),
+    DemoScenario(
+        id="capacity",
+        name="Competing crews",
+        description="Have two crews select Metro Heart Institute with one staffed cath lab slot. Compare the accepted request with the capacity conflict.",
+    ),
+]
+
+
+async def require_demo_admin(request: Request, db: AsyncSession = Depends(get_db)) -> None:
+    user = await db.get(User, get_current_user_id(request))
+    if not user or not user.active or user.role != UserRole.ADMIN or not settings.demo_mode:
+        raise ForbiddenError("Administrator access to the synthetic demo is required")
+
+
+@router.get("/evidence", response_model=DemoEvidence)
+async def get_demo_evidence(
+    db: AsyncSession = Depends(get_db), _admin: None = Depends(require_demo_admin)
+) -> DemoEvidence:
+    event_counts = await db.execute(
+        select(IncidentEvent.event_type, func.count())
+        .join(Incident)
+        .where(Incident.simulated.is_(True))
+        .group_by(IncidentEvent.event_type)
+        .order_by(IncidentEvent.event_type)
+    )
+    return DemoEvidence(
+        demo_mode=True,
+        facility_count=(
+            await db.scalar(
+                select(func.count()).select_from(Facility).where(Facility.simulated.is_(True))
+            )
+        )
+        or 0,
+        event_counts=[EventCount(event_type=kind, count=count) for kind, count in event_counts],
+        audit_count=(await db.scalar(select(func.count()).select_from(Audit))) or 0,
+        scenarios=SCENARIOS,
+    )
 
 
 @router.post("/reset")
-async def reset_simulation(
-    request: Request,
-    fixture_scenario: str = "default",
-    confirm: bool = False,
-    idempotency_key: str = Header(..., alias="Idempotency-Key"),
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-    _csrf: None = Depends(require_csrf_protection),
-):
-    """Reset simulation state (admin only)."""
-    check_permission(current_user, "admin:reset")
-
-    if not confirm:
-        raise HTTPException(status_code=400, detail="Confirmation required")
-
-    # In reality, this would truncate and re-seed all demo data
-    # For now, return success
-    return {
-        "message": "Simulation reset",
-        "scenario": fixture_scenario,
-    }
-
-
 @router.post("/run")
-async def run_simulation(
-    request: Request,
-    seed: int = 42,
-    policy: str = "pranaroute",
-    scenario: str = "default",
-    idempotency_key: str = Header(..., alias="Idempotency-Key"),
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+async def unavailable_simulation_action(
+    _admin: None = Depends(require_demo_admin),
     _csrf: None = Depends(require_csrf_protection),
-):
-    """Run simulation (P1)."""
-    check_permission(current_user, "admin:simulation")
-
-    # P1 feature - not implemented in MVP
-    return {
-        "message": "Simulation not yet implemented",
-        "seed": seed,
-        "policy": policy,
-        "scenario": scenario,
-    }
+) -> None:
+    raise HTTPException(status_code=501, detail="This demo has no state reset or simulator runner")

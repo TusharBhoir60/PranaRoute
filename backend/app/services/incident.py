@@ -1,35 +1,46 @@
 """Incident service."""
 
+from datetime import timedelta
 from uuid import UUID
 
+from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import get_server_time_utc
+from app.core.config import settings
 from app.core.errors import (
+    ForbiddenError,
+    InvalidInputError,
     InvalidTransitionError,
     NotFoundError,
     StaleVersionError,
 )
+from app.models.coordination import HoldState, Request
+from app.models.events import Audit
+from app.models.facility import Facility
 from app.models.incident import (
     ClinicalPayload,
     HandoverAccountingStatus,
     Incident,
     IncidentState,
 )
-from app.models.user import User
+from app.models.user import Crew, User, UserRole
 from app.repositories.coordination import CoordinationRepository
-from app.repositories.events import EventRepository
 from app.repositories.incident import IncidentRepository
 from app.schemas.incident import (
     IncidentArriveRequest,
     IncidentCancelRequest,
     IncidentCreate,
     IncidentDestinationRequest,
+    IncidentDiversionRequest,
     IncidentEnRouteRequest,
     IncidentHandoverRequest,
     IncidentIntakeRequest,
     IncidentVitalsRequest,
 )
+from app.schemas.request import AlternateOfferAcceptRequest
+from app.services.coordination import CoordinationService
 
 
 class IncidentService:
@@ -38,11 +49,27 @@ class IncidentService:
     def __init__(self, session: AsyncSession):
         self.session = session
         self.incident_repo = IncidentRepository(session)
-        self.event_repo = EventRepository(session)
         self.coord_repo = CoordinationRepository(session)
 
-    async def create_incident(self, data: IncidentCreate, actor: User) -> Incident:
-        """Create a new incident."""
+    async def create_incident(
+        self, data: IncidentCreate, actor: User, idempotency_key: str
+    ) -> Incident:
+        """Create exactly one incident for a crew command."""
+        crew_id = await self.session.scalar(
+            select(Crew.id).where(Crew.id == data.crew_id).with_for_update()
+        )
+        if not crew_id:
+            raise NotFoundError("Crew not found")
+        request_hash = CoordinationService.hash_request(data)
+        existing = await self.coord_repo.check_idempotency(
+            actor_id=actor.id,
+            operation="create_incident",
+            target_key=str(crew_id),
+            key=idempotency_key,
+            request_hash=request_hash,
+        )
+        if existing:
+            return await self.session.get(Incident, UUID(existing["incident_id"]))
         incident = await self.incident_repo.create_with_payload(
             crew_id=data.crew_id,
             location_ref=data.location_ref,
@@ -56,22 +83,32 @@ class IncidentService:
             incident_id=incident.id,
             event_type="incident.created",
             state_version=incident.state_version,
-            payload={
-                "crew_id": str(data.crew_id),
-                "location_ref": data.location_ref,
-            },
+            payload={},
         )
 
+        server_time = await get_server_time_utc(self.session)
+        await self.coord_repo.store_idempotency(
+            actor_id=actor.id,
+            operation="create_incident",
+            target_key=str(crew_id),
+            key=idempotency_key,
+            request_hash=request_hash,
+            result_code="CREATED",
+            response={"incident_id": str(incident.id)},
+            expires_at=server_time + timedelta(hours=24),
+        )
         await self.session.commit()
         return incident
 
     async def confirm_intake(
-        self, incident_id: UUID, data: IncidentIntakeRequest, actor: User
+        self, incident_id: UUID, data: IncidentIntakeRequest, actor: User, idempotency_key: str
     ) -> Incident:
         """Confirm clinician-entered intake."""
         incident = await self.incident_repo.lock_incident(incident_id)
         if not incident:
             raise NotFoundError("Incident not found")
+        if await self._replayed(incident, actor, "confirm_intake", idempotency_key, data):
+            return incident
 
         # Check version
         if incident.state_version != data.expected_state_version:
@@ -81,18 +118,23 @@ class IncidentService:
         if incident.state not in (IncidentState.CREATED, IncidentState.EN_ROUTE):
             raise InvalidTransitionError("Cannot confirm intake in current state")
 
+        if data.observed_at > await get_server_time_utc(self.session) + timedelta(minutes=2):
+            raise InvalidInputError("Observation is in the future")
+        incident.location_ref = data.origin
+        vitals = data.vitals.model_dump(exclude_none=True) if data.vitals else None
+
         # Update or create clinical payload
         if incident.clinical_payload:
             incident.clinical_payload.pathway_code = data.pathway_code
             incident.clinical_payload.acuity_code = data.acuity_code
-            incident.clinical_payload.vitals = data.vitals
+            incident.clinical_payload.vitals = vitals
             incident.clinical_payload.observed_at = data.observed_at
         else:
             payload = ClinicalPayload(
                 incident_id=incident.id,
                 pathway_code=data.pathway_code,
                 acuity_code=data.acuity_code,
-                vitals=data.vitals,
+                vitals=vitals,
                 observed_at=data.observed_at,
             )
             self.session.add(payload)
@@ -106,22 +148,22 @@ class IncidentService:
             incident_id=incident.id,
             event_type="intake.confirmed",
             state_version=incident.state_version,
-            payload={
-                "pathway_code": data.pathway_code,
-                "acuity_code": data.acuity_code,
-            },
+            payload={},
         )
 
+        await self._remember(incident, actor, "confirm_intake", idempotency_key, data)
         await self.session.commit()
         return incident
 
     async def mark_en_route(
-        self, incident_id: UUID, data: IncidentEnRouteRequest, actor: User
+        self, incident_id: UUID, data: IncidentEnRouteRequest, actor: User, idempotency_key: str
     ) -> Incident:
         """Mark incident as en route."""
         incident = await self.incident_repo.lock_incident(incident_id)
         if not incident:
             raise NotFoundError("Incident not found")
+        if await self._replayed(incident, actor, "mark_en_route", idempotency_key, data):
+            return incident
 
         if incident.state_version != data.expected_state_version:
             raise StaleVersionError()
@@ -140,16 +182,23 @@ class IncidentService:
             payload={},
         )
 
+        await self._remember(incident, actor, "mark_en_route", idempotency_key, data)
         await self.session.commit()
         return incident
 
     async def confirm_destination(
-        self, incident_id: UUID, data: IncidentDestinationRequest, actor: User
+        self,
+        incident_id: UUID,
+        data: IncidentDestinationRequest,
+        actor: User,
+        idempotency_key: str,
     ) -> Incident:
         """Confirm destination (selected or alternate offer conversion)."""
         incident = await self.incident_repo.lock_incident(incident_id)
         if not incident:
             raise NotFoundError("Incident not found")
+        if await self._replayed(incident, actor, "confirm_destination", idempotency_key, data):
+            return incident
 
         if incident.state_version != data.expected_state_version:
             raise StaleVersionError()
@@ -157,20 +206,44 @@ class IncidentService:
         if incident.destination_revision != data.expected_destination_revision:
             raise StaleVersionError("Destination revision mismatch")
 
-        # Check if converting an alternate offer
+        if incident.state not in (IncidentState.CREATED, IncidentState.EN_ROUTE):
+            raise InvalidTransitionError("Cannot change destination in current state")
+
+        # Use the same capacity transaction for both offer-conversion entry points.
         if data.offer_request_id:
-            from app.models.coordination import Request, RequestKind, RequestState
-
             offer = await self.session.get(Request, data.offer_request_id)
-            if not offer or offer.incident_id != incident_id:
+            if (
+                not offer
+                or offer.incident_id != incident_id
+                or offer.facility_id != data.facility_id
+            ):
                 raise NotFoundError("Offer not found")
-            if offer.state != RequestState.ACCEPTED_OFFER:
-                raise InvalidTransitionError("Offer not in accepted state")
-            if offer.kind != RequestKind.ALTERNATE:
-                raise InvalidTransitionError("Not an alternate offer")
+            await CoordinationService(self.session).accept_alternate_offer(
+                offer.id,
+                AlternateOfferAcceptRequest(
+                    expected_request_version=offer.version,
+                    expected_destination_revision=data.expected_destination_revision,
+                ),
+                actor,
+                idempotency_key,
+            )
+            return incident
 
-            # Convert offer to selected request - this will be handled by coordination service
-            pass
+        facility = await self.session.get(Facility, data.facility_id)
+        if not facility or not facility.simulated:
+            raise NotFoundError("Synthetic destination not found")
+
+        if incident.destination_facility_id == data.facility_id:
+            await self._remember(incident, actor, "confirm_destination", idempotency_key, data)
+            await self.session.commit()
+            return incident
+
+        hold = await self.coord_repo.get_active_hold_for_incident(incident.id)
+        if hold and hold.expires_at > await get_server_time_utc(self.session):
+            raise InvalidTransitionError(
+                "An active hold requires a safety diversion to change destination"
+            )
+        await self._close_coordination(incident, "DESTINATION_CHANGED", hold)
 
         # Update destination
         incident.destination_facility_id = data.facility_id
@@ -185,10 +258,64 @@ class IncidentService:
             payload={
                 "facility_id": str(data.facility_id),
                 "revision": incident.destination_revision,
-                "offer_conversion": data.offer_request_id is not None,
             },
         )
 
+        await self._remember(incident, actor, "confirm_destination", idempotency_key, data)
+        await self.session.commit()
+        return incident
+
+    async def divert(
+        self, incident_id: UUID, data: IncidentDiversionRequest, actor: User, idempotency_key: str
+    ) -> Incident:
+        incident = await self.incident_repo.lock_incident(incident_id)
+        if not incident:
+            raise NotFoundError("Incident not found")
+        if await self._replayed(incident, actor, "divert", idempotency_key, data):
+            return incident
+        if (
+            incident.state_version != data.expected_state_version
+            or incident.destination_revision != data.expected_destination_revision
+        ):
+            raise StaleVersionError()
+        if incident.state not in (IncidentState.CREATED, IncidentState.EN_ROUTE):
+            raise InvalidTransitionError("Cannot divert in current state")
+        facility = await self.session.get(Facility, data.facility_id)
+        if not facility or not facility.simulated:
+            raise NotFoundError("Synthetic destination not found")
+
+        if incident.destination_facility_id == data.facility_id:
+            await self._remember(incident, actor, "confirm_destination", idempotency_key, data)
+            await self.session.commit()
+            return incident
+
+        hold = await self.coord_repo.get_active_hold_for_incident(incident.id)
+        await self._close_coordination(incident, "SAFETY_DIVERSION", hold)
+        incident.destination_facility_id = data.facility_id
+        incident.destination_revision += 1
+        incident.state_version += 1
+        incident.version += 1
+        await self.incident_repo.add_event(
+            incident.id,
+            "destination.changed",
+            incident.state_version,
+            {
+                "facility_id": str(data.facility_id),
+                "revision": incident.destination_revision,
+                "forced": True,
+            },
+        )
+        self.session.add(
+            Audit(
+                actor_id=actor.id,
+                action="destination.changed",
+                target_type="incident",
+                target_ref=str(incident.id),
+                reason_code="SAFETY_DIVERSION",
+                ruleset_version=settings.ruleset_version,
+            )
+        )
+        await self._remember(incident, actor, "divert", idempotency_key, data)
         await self.session.commit()
         return incident
 
@@ -200,13 +327,26 @@ class IncidentService:
         if not incident:
             raise NotFoundError("Incident not found")
 
+        sample_key = str(data.sample_id)
+        if await self._replayed(incident, actor, "submit_vitals", sample_key, data):
+            return incident
         if incident.state_version != data.expected_state_version:
             raise StaleVersionError()
 
-        # In a real implementation, store vitals sample
-        # For now, just update clinical payload if exists
-        if incident.clinical_payload:
-            incident.clinical_payload.vitals = data.vitals
+        if incident.state not in (
+            IncidentState.CREATED,
+            IncidentState.EN_ROUTE,
+            IncidentState.ARRIVED,
+        ):
+            raise InvalidTransitionError("Cannot record vitals in current state")
+        if not incident.clinical_payload:
+            raise InvalidTransitionError("Confirm intake before recording vitals")
+        if data.observation_time > await get_server_time_utc(self.session) + timedelta(minutes=2):
+            raise InvalidInputError("Observation is in the future")
+        if data.observation_time < incident.clinical_payload.observed_at:
+            raise InvalidInputError("Observation is older than the current sample")
+        incident.clinical_payload.vitals = data.vitals.model_dump(exclude_none=True)
+        incident.clinical_payload.observed_at = data.observation_time
 
         incident.state_version += 1
         incident.version += 1
@@ -215,22 +355,22 @@ class IncidentService:
             incident_id=incident.id,
             event_type="vitals.updated",
             state_version=incident.state_version,
-            payload={
-                "sample_id": data.sample_id,
-                "observation_time": data.observation_time.isoformat(),
-            },
+            payload={},
         )
 
+        await self._remember(incident, actor, "submit_vitals", sample_key, data)
         await self.session.commit()
         return incident
 
     async def mark_arrived(
-        self, incident_id: UUID, data: IncidentArriveRequest, actor: User
+        self, incident_id: UUID, data: IncidentArriveRequest, actor: User, idempotency_key: str
     ) -> Incident:
         """Mark incident as arrived."""
         incident = await self.incident_repo.lock_incident(incident_id)
         if not incident:
             raise NotFoundError("Incident not found")
+        if await self._replayed(incident, actor, "mark_arrived", idempotency_key, data):
+            return incident
 
         if incident.state_version != data.expected_state_version:
             raise StaleVersionError()
@@ -259,11 +399,16 @@ class IncidentService:
             },
         )
 
+        await self._remember(incident, actor, "mark_arrived", idempotency_key, data)
         await self.session.commit()
         return incident
 
     async def handover(
-        self, incident_id: UUID, data: IncidentHandoverRequest, actor: User
+        self,
+        incident_id: UUID,
+        data: IncidentHandoverRequest,
+        actor: User,
+        idempotency_key: str | None = None,
     ) -> Incident:
         """Hospital handover acknowledgement.
 
@@ -276,6 +421,12 @@ class IncidentService:
         if not incident:
             raise NotFoundError("Incident not found")
 
+        if actor.role != UserRole.HOSPITAL or actor.facility_id != incident.destination_facility_id:
+            raise ForbiddenError("Only the receiving hospital performs handover")
+        if idempotency_key and await self._replayed(
+            incident, actor, "handover", idempotency_key, data
+        ):
+            return incident
         if incident.state_version != data.expected_state_version:
             raise StaleVersionError()
 
@@ -285,27 +436,28 @@ class IncidentService:
         if not data.acknowledgement:
             raise InvalidTransitionError("Handover requires acknowledgement")
 
-        server_time = await get_server_time_utc(self.session)
-
         # Lock order (documented protocol): incident -> hold -> capacity.
         hold = await self.coord_repo.get_active_hold_for_incident(incident.id)
-        if hold is None:
-            incident.handover_accounting_status = HandoverAccountingStatus.RECONCILED
-        elif server_time >= hold.expires_at:
-            # An expired hold is never revived and never consumed silently.
-            incident.handover_accounting_status = HandoverAccountingStatus.UNRECONCILED
+        consumed = bool(
+            hold
+            and hold.facility_id == actor.facility_id
+            and await self.coord_repo.consume_hold_capacity(hold)
+        )
+        incident.handover_accounting_status = (
+            HandoverAccountingStatus.CONSUMED if consumed else HandoverAccountingStatus.UNRECONCILED
+        )
+        if not consumed:
+            await self._close_coordination(incident, "HANDOVER", hold)
         else:
-            consumed = await self.coord_repo.consume_hold_capacity(hold)
-            incident.handover_accounting_status = (
-                HandoverAccountingStatus.CONSUMED
-                if consumed
-                else HandoverAccountingStatus.UNRECONCILED
-            )
+            await self._close_coordination(incident, "HANDOVER")
+        server_time = await get_server_time_utc(self.session)
 
         incident.state = IncidentState.HANDED_OVER
         incident.handed_over_at = server_time
         incident.state_version += 1
         incident.version += 1
+        if incident.clinical_payload:
+            incident.clinical_payload.purge_at = server_time + timedelta(hours=24)
 
         await self.incident_repo.add_event(
             incident_id=incident.id,
@@ -316,15 +468,31 @@ class IncidentService:
                 "handover_accounting_status": incident.handover_accounting_status.value,
             },
         )
+        self.session.add(
+            Audit(
+                actor_id=actor.id,
+                action="incident.handed_over",
+                target_type="incident",
+                target_ref=str(incident.id),
+                reason_code=incident.handover_accounting_status.value,
+                ruleset_version=settings.ruleset_version,
+            )
+        )
 
+        if idempotency_key:
+            await self._remember(incident, actor, "handover", idempotency_key, data)
         await self.session.commit()
         return incident
 
-    async def cancel(self, incident_id: UUID, data: IncidentCancelRequest, actor: User) -> Incident:
+    async def cancel(
+        self, incident_id: UUID, data: IncidentCancelRequest, actor: User, idempotency_key: str
+    ) -> Incident:
         """Cancel incident."""
         incident = await self.incident_repo.lock_incident(incident_id)
         if not incident:
             raise NotFoundError("Incident not found")
+        if await self._replayed(incident, actor, "cancel", idempotency_key, data):
+            return incident
 
         if incident.state_version != data.expected_state_version:
             raise StaleVersionError()
@@ -338,14 +506,22 @@ class IncidentService:
         incident.cancelled_at = server_time
         incident.state_version += 1
         incident.version += 1
+        if incident.clinical_payload:
+            incident.clinical_payload.purge_at = server_time + timedelta(hours=24)
+        await self._close_coordination(
+            incident,
+            "INCIDENT_CANCELLED",
+            await self.coord_repo.get_active_hold_for_incident(incident.id),
+        )
 
         await self.incident_repo.add_event(
             incident_id=incident.id,
             event_type="incident.cancelled",
             state_version=incident.state_version,
-            payload={"reason": data.reason},
+            payload={},
         )
 
+        await self._remember(incident, actor, "cancel", idempotency_key, data)
         await self.session.commit()
         return incident
 
@@ -353,6 +529,49 @@ class IncidentService:
         """Get incident with relations."""
         return await self.incident_repo.get_with_relations(incident_id)
 
-    async def list_incidents_for_crew(self, crew_id: UUID) -> list[Incident]:
-        """List active incidents for crew."""
-        return await self.incident_repo.get_active_for_crew(crew_id)
+    async def _close_coordination(self, incident: Incident, reason: str, hold=None) -> None:
+        for request in await self.coord_repo.cancel_open_requests(incident.id, reason):
+            await self.incident_repo.add_event(
+                incident.id,
+                "request.closed",
+                incident.state_version,
+                {"request_id": str(request.id), "state": "CANCELLED"},
+            )
+        if hold is not None:
+            server_time = await get_server_time_utc(self.session)
+            state = HoldState.EXPIRED if hold.expires_at <= server_time else HoldState.RELEASED
+            await self.coord_repo.end_hold(hold, state)
+            await self.incident_repo.add_event(
+                incident.id,
+                f"hold.{hold.state.value.lower()}",
+                incident.state_version,
+                {"hold_id": str(hold.id)},
+            )
+
+    async def _replayed(
+        self, incident: Incident, actor: User, operation: str, key: str, data: BaseModel
+    ) -> bool:
+        return bool(
+            await self.coord_repo.check_idempotency(
+                actor_id=actor.id,
+                operation=operation,
+                target_key=str(incident.id),
+                key=key,
+                request_hash=CoordinationService.hash_request(data),
+            )
+        )
+
+    async def _remember(
+        self, incident: Incident, actor: User, operation: str, key: str, data: BaseModel
+    ) -> None:
+        server_time = await get_server_time_utc(self.session)
+        await self.coord_repo.store_idempotency(
+            actor_id=actor.id,
+            operation=operation,
+            target_key=str(incident.id),
+            key=key,
+            request_hash=CoordinationService.hash_request(data),
+            result_code="OK",
+            response={"incident_id": str(incident.id)},
+            expires_at=server_time + timedelta(hours=24),
+        )

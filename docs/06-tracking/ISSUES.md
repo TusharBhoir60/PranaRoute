@@ -1,6 +1,6 @@
 # PranaRoute — Open issues and blocker register
 
-**Version:** 1.1 | **Date:** 2026-12-08 | **Status:** B-001 (PostgreSQL test access) closed. B-002 (Pages enablement) superseded by the integrated deployment direction. Backend defects found in review are fixed on `fix/backend-correctness`; the remaining gaps are listed below.
+**Version:** 1.3 | **Date:** 2026-12-09 | **Status:** B-001 (PostgreSQL test access), D-021 (T14 browser acceptance), and hosted seed credential hardening resolved on `test/p0-browser-validation` (PR #13). Remaining open items: D-022 (owner execution of external Vercel/Render/Supabase rollout after approval) and final PR #13 merge approval.
 
 **Authority:** [MASTER_PLAN](../01-planning/MASTER_PLAN.md), [TASKS](../03-development/TASKS.md), [ROADMAP](../03-development/ROADMAP.md), [ACCEPTANCE_CRITERIA](../04-quality/ACCEPTANCE_CRITERIA.md). Synthetic demonstration only. Tracking conventions and new identifiers are proposed for team review.
 
@@ -54,7 +54,7 @@ Found by reading the code and by running the suite against real PostgreSQL 16. F
 | D-018 | P0 | No WebSocket notifications for real-time incident updates | RESOLVED | `feat/websocket-outbox`: WebSocket endpoint at /ws/{incident_id} with token auth |
 | D-019 | P0 | No transactional outbox delivery for event notifications | RESOLVED | `feat/websocket-outbox`: outbox worker with exponential backoff |
 | D-020 | P0 | Frontend not integrated with real backend; hardcoded demo facility IDs | RESOLVED | `feat/frontend-backend-integration`: CrewDashboard WebSocket, auth token storage; `fix/hospital-dashboard-integration`: HospitalDashboard |
-| D-021 | P0 | T14 browser journey not tested end-to-end | OPEN | Requires fresh local environment test; deployment pending |
+| D-021 | P0 | T14 browser journey not tested end-to-end | RESOLVED | `apps/web/tests/t14-acceptance.spec.ts` (22/22 passing against fresh seeded PostgreSQL and live FastAPI) |
 | D-022 | P1 | No Vercel/Render/Supabase accounts confirmed for deployment | OPEN | Deployment config needed; credentials required |
 | D-023 | P0 | No CSRF protection on state-changing endpoints | RESOLVED | `fix/deployment-hold-policy`: double-submit CSRF tokens, applied to all mutating endpoints |
 | D-024 | P0 | Hold timing policy used incorrect values in deploy config | RESOLVED | `fix/deployment-hold-policy`: render.yaml updated with 1200/600/3600 seconds |
@@ -91,3 +91,4 @@ Track due milestone instead of invented dates. Never close based solely on a pro
 | 1.2 | 2026-12-08 | D-013 through D-016 resolved via five feature branches; 43 backend tests pass |
 | 1.3 | 2026-12-08 | All seven feature branches merged (D-013 to D-020 resolved); WebSocket, outbox, frontend integration complete; CI green on main; 43 backend tests pass; deployment prep next |
 | 1.4 | 2026-12-08 | All nine PRs merged (D-013 to D-025 resolved): CSRF protection, HospitalDashboard, alternate offer hospital acceptance, hold timing, Supabase config; 43 backend tests pass; CI green on main; deployment config ready |
+| 1.5 | 2026-12-09 | D-021 verified green on CI run `48216903242` (`4980121`) and release credential hardening verified (`3b59040`; 72 Pytest, 10 Vitest, 22 Playwright); D-022 gated cleanly pending owner approval to deploy |

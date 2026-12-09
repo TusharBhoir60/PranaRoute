@@ -44,52 +44,43 @@ PranaRoute/
 
 ## Quick Start
 
-### Local Development with Docker Compose
+### Local development with Docker Compose
+
+From the repository root, start a fresh demo database, then migrate and seed it.
 
 ```bash
-# Copy environment file
-cp .env.example .env
-# Edit .env with your values (or use defaults)
-
-# Start all services
-docker compose up --build
-
-# Services:
-# - API: http://localhost:8000
-# - Frontend: http://localhost:5173
-# - PostgreSQL: localhost:5432
-# - Redis: localhost:6379 (optional profile)
+docker compose up -d --wait db
+docker compose build backend web
+docker compose run --rm backend python -m alembic upgrade head
+docker compose run --rm backend python -m app.cli.seed
+docker compose up -d --wait backend web
 ```
 
-### Backend Only
+Open `http://localhost:5173`. FastAPI is available on `http://localhost:8000` and PostgreSQL on `localhost:5433`. See the runbook for testing, environment overrides and standalone deployment. [Deployment guide](docs/05-operations/DEPLOYMENT_GUIDE.md)
+
+### Run the services outside Docker
+
+With local PostgreSQL running, use the backend environment template and Python 3.12.
 
 ```bash
 cd backend
-pip install -r requirements.txt
-alembic upgrade head
+python -m pip install -r requirements.txt
+python -m alembic upgrade head
 python -m app.cli.seed
-uvicorn app.main:app --reload
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-### Frontend Only
+In a separate terminal at the repository root, install from the frontend lockfile and start Vite.
 
 ```bash
 cd apps/web
-npm install
+npm ci
 npm run dev
 ```
 
-### Run Tests
+### Run tests
 
-```bash
-# Backend tests (requires PostgreSQL)
-cd backend
-pytest tests/ -v
-
-# Frontend tests
-cd apps/web
-npm test
-```
+Set `APP_ENV=test` and point `TEST_DATABASE_URL` and `TEST_DATABASE_URL_SYNC` to a dedicated disposable local PostgreSQL database before running `python -m pytest` from `backend/`. For frontend unit tests, run `npx vitest run` from `apps/web/`. For browser acceptance, point the app at a separate fresh seeded database and run `npx playwright test` from `apps/web/`. [Verification commands](docs/05-operations/DEPLOYMENT_GUIDE.md#verification)
 
 ## Demo Accounts
 
@@ -131,7 +122,7 @@ npm test
 
 ## Deployment
 
-A stable public prototype URL is deployed for hackathon submission. See `docs/05-operations/DEPLOYMENT_GUIDE.md` for deployment details.
+Hosted deployment requires P0 acceptance and release approval. [Deployment guide](docs/05-operations/DEPLOYMENT_GUIDE.md)
 
 ## License
 

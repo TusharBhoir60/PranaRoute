@@ -1,12 +1,34 @@
 """Incident schemas."""
 
 from datetime import datetime
-from typing import Any
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from app.models.incident import IncidentState
+from app.models.incident import HandoverAccountingStatus, IncidentState
+from app.schemas.events import EventResponse
+from app.schemas.hold import HoldResponse
+from app.schemas.ranking import RankResponse
+from app.schemas.request import RequestResponse
+
+
+class SyntheticVitals(BaseModel):
+    """Allowlisted demonstration measurements entered by a crew member."""
+
+    heart_rate: int | None = Field(default=None, ge=0)
+    spo2: int | None = Field(default=None, ge=0, le=100)
+    systolic_bp: int | None = Field(default=None, ge=0)
+    diastolic_bp: int | None = Field(default=None, ge=0)
+    model_config = ConfigDict(extra="forbid")
+
+
+class CrewSummary(BaseModel):
+    """Demo crew identity summary for incident assignment."""
+
+    id: UUID
+    demo_label: str
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
 
 
 class IncidentCreate(BaseModel):
@@ -14,8 +36,8 @@ class IncidentCreate(BaseModel):
 
     crew_id: UUID
     location_ref: str = Field(..., min_length=1, max_length=200)
-    pathway_code: str | None = Field(default=None, max_length=50)
-    acuity_code: str | None = Field(default=None, max_length=50)
+    pathway_code: Literal["STEMI_SUSPECTED"] | None = None
+    acuity_code: Literal["RED", "YELLOW", "GREEN"] | None = None
     fmc_at: datetime | None = None
     model_config = ConfigDict(extra="forbid")
 
@@ -36,17 +58,18 @@ class IncidentResponse(BaseModel):
     arrived_at: datetime | None = None
     handed_over_at: datetime | None = None
     cancelled_at: datetime | None = None
+    handover_accounting_status: HandoverAccountingStatus | None = None
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 
 
 class IncidentIntakeRequest(BaseModel):
     """Confirm clinician-entered intake."""
 
-    pathway_code: str = Field(..., max_length=50)
-    acuity_code: str = Field(..., max_length=50)
-    origin: str = Field(..., max_length=200)  # Location reference
-    vitals: dict[str, Any] | None = None
-    observed_at: datetime
+    pathway_code: Literal["STEMI_SUSPECTED"]
+    acuity_code: Literal["RED", "YELLOW", "GREEN"]
+    origin: str = Field(..., min_length=1, max_length=200)  # Location reference
+    vitals: SyntheticVitals | None = None
+    observed_at: AwareDatetime
     expected_state_version: int
     model_config = ConfigDict(extra="forbid")
 
@@ -72,11 +95,33 @@ class IncidentDestinationRequest(BaseModel):
 class IncidentVitalsRequest(BaseModel):
     """Submit vitals sample."""
 
-    sample_id: str = Field(..., max_length=100)
-    observation_time: datetime
-    vitals: dict[str, Any]  # Allowlisted synthetic vitals only
+    sample_id: UUID
+    observation_time: AwareDatetime
+    vitals: SyntheticVitals
     expected_state_version: int
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def require_measurement(self):
+        if not self.vitals.model_dump(exclude_none=True):
+            raise ValueError("Enter at least one synthetic measurement")
+        return self
+
+
+class IncidentDiversionRequest(BaseModel):
+    facility_id: UUID
+    expected_state_version: int
+    expected_destination_revision: int
+    reason: str = Field(min_length=1, max_length=100)
+    model_config = ConfigDict(extra="forbid")
+
+
+class IncidentPreAlertResponse(BaseModel):
+    incident_id: UUID
+    pathway_code: str
+    acuity_code: str
+    vitals: SyntheticVitals | None = None
+    observed_at: datetime
 
 
 class IncidentArriveRequest(BaseModel):
@@ -107,7 +152,10 @@ class IncidentSnapshotResponse(BaseModel):
     """Authoritative incident snapshot for recovery (T11)."""
 
     incident: IncidentResponse
-    events: list[dict]  # Minimal event representation
+    events: list[EventResponse]
+    active_hold: HoldResponse | None
+    requests: list[RequestResponse]
+    latest_rank: RankResponse | None
     next_sequence: int
     snapshot_at: datetime
     model_config = ConfigDict(extra="forbid")

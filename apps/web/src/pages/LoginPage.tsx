@@ -5,13 +5,13 @@ import { useAuthStore } from '@/features/auth/store'
 import { api } from '@/api/client'
 import LoadingSpinner from '@/components/LoadingSpinner'
 
-const DEMO_ACCOUNTS = [
-  { login: 'crew1', password: 'demo123', role: 'Crew', description: 'Ambulance crew member' },
-  { login: 'crew2', password: 'demo123', role: 'Crew', description: 'Ambulance crew member' },
-  { login: 'dispatch1', password: 'demo123', role: 'Dispatch', description: 'Emergency dispatcher' },
-  { login: 'hospital1', password: 'demo123', role: 'Hospital', description: 'ER charge nurse (City Cardiac Center)' },
-  { login: 'hospital2', password: 'demo123', role: 'Hospital', description: 'ER charge nurse (Metro Heart Institute)' },
-  { login: 'admin', password: 'demo123', role: 'Admin', description: 'System administrator' },
+const DEMO_ACCOUNT_ROLES = [
+  { login: 'crew1', role: 'Crew', description: 'Ambulance crew member' },
+  { login: 'crew2', role: 'Crew', description: 'Ambulance crew member' },
+  { login: 'dispatch1', role: 'Dispatch', description: 'Emergency dispatcher' },
+  { login: 'hospital1', role: 'Hospital', description: 'ER charge nurse (City Cardiac Center)' },
+  { login: 'hospital2', role: 'Hospital', description: 'ER charge nurse (Metro Heart Institute)' },
+  { login: 'admin', role: 'Admin', description: 'System administrator' },
 ]
 
 export default function LoginPage() {
@@ -21,6 +21,10 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false)
   const loginUser = useAuthStore((state) => state.login)
   const navigate = useNavigate()
+  const showRoleList =
+    import.meta.env.DEV &&
+    import.meta.env.VITE_SHOW_LOCAL_DEMO_SHORTCUTS !== 'false' &&
+    import.meta.env.VITE_DISABLE_WEBSOCKET !== 'true'
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -29,30 +33,19 @@ export default function LoginPage() {
 
     try {
       const response = await api.login(login, password)
-      loginUser(response.user, response.access_token)
+      loginUser(response.user)
       navigate(getDefaultRoute(response.user.role))
-    } catch (err: any) {
-      setError(err.response?.data?.error?.message || 'Invalid credentials')
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Invalid credentials')
     } finally {
       setLoading(false)
     }
   }
 
-  const handleDemoLogin = async (demoLogin: string, demoPassword: string) => {
-    setLogin(demoLogin)
-    setPassword(demoPassword)
+  const handleSelectRole = (selectedLogin: string) => {
+    setLogin(selectedLogin)
     setError('')
-    setLoading(true)
-
-    try {
-      const response = await api.login(demoLogin, demoPassword)
-      loginUser(response.user, response.access_token)
-      navigate(getDefaultRoute(response.user.role))
-    } catch (err: any) {
-      setError(err.response?.data?.error?.message || 'Demo login failed')
-    } finally {
-      setLoading(false)
-    }
+    document.getElementById('password')?.focus()
   }
 
   return (
@@ -123,34 +116,44 @@ export default function LoginPage() {
         </div>
 
         {/* Demo Accounts */}
-        <div className="mt-6 card">
-          <div className="card-header">
-            <h3 className="text-sm font-semibold text-gray-900">Demo Accounts</h3>
-            <p className="text-xs text-gray-500 mt-1">Click to auto-fill and login</p>
-          </div>
-          <div className="card-body">
-            <div className="grid gap-2">
-              {DEMO_ACCOUNTS.map((account) => (
-                <button
-                  key={account.login}
-                  type="button"
-                  onClick={() => handleDemoLogin(account.login, account.password)}
-                  disabled={loading}
-                  className="btn-secondary text-left justify-start gap-3"
-                >
-                  <div className="w-8 h-8 rounded-lg bg-primary-100 flex items-center justify-center flex-shrink-0">
-                    <HeartPulse className="w-5 h-5 text-primary-700" />
-                  </div>
-                  <div className="flex-1 text-left">
-                    <p className="font-medium text-gray-900">{account.login}</p>
-                    <p className="text-xs text-gray-500">{account.role} • {account.description}</p>
-                  </div>
-                  <p className="text-xs text-gray-400 font-mono">demo123</p>
-                </button>
-              ))}
+        {showRoleList ? (
+          <div className="mt-6 card">
+            <div className="card-header">
+              <h3 className="text-sm font-semibold text-gray-900">Demo Accounts</h3>
+              <p className="text-xs text-gray-500 mt-1">Select a role username, then enter your environment password</p>
+            </div>
+            <div className="card-body">
+              <div className="grid gap-2">
+                {DEMO_ACCOUNT_ROLES.map((account) => (
+                  <button
+                    key={account.login}
+                    type="button"
+                    onClick={() => handleSelectRole(account.login)}
+                    disabled={loading}
+                    className="btn-secondary text-left justify-start gap-3"
+                  >
+                    <div className="w-8 h-8 rounded-lg bg-primary-100 flex items-center justify-center flex-shrink-0">
+                      <HeartPulse className="w-5 h-5 text-primary-700" />
+                    </div>
+                    <div className="flex-1 text-left">
+                      <p className="font-medium text-gray-900">{account.login}</p>
+                      <p className="text-xs text-gray-500">{account.role} • {account.description}</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          <div className="mt-6 card">
+            <div className="card-header">
+              <h3 className="text-sm font-semibold text-gray-900">Synthetic Demo Access</h3>
+              <p className="text-xs text-gray-500 mt-1">
+                Sign in with the private credentials initialized for this environment. Local setup credentials apply only to isolated local instances.
+              </p>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

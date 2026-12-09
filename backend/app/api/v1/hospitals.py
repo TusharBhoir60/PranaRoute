@@ -10,10 +10,11 @@ from sqlalchemy.orm import selectinload
 from app.api.v1.guards import require_csrf_protection, require_object_permission
 from app.core.auth import get_current_user_id
 from app.core.database import get_db
-from app.core.errors import ForbiddenError
+from app.core.errors import ForbiddenError, MissingPreconditionError
 from app.models.coordination import Request as CoordinationRequest
+from app.models.coordination import RequestState
 from app.models.facility import Facility
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.repositories.base import BaseRepository
 from app.schemas.hospital import (
     CapabilitySummary,
@@ -38,7 +39,7 @@ async def get_current_user(
     user_id = get_current_user_id(request)
     user_repo = BaseRepository(User, db)
     user = await user_repo.get(user_id)
-    if not user:
+    if not user or not user.active:
         raise HTTPException(status_code=401, detail="User not found")
     return user
 
@@ -61,9 +62,10 @@ async def list_hospitals(
     check_permission(current_user, "hospital:read")
 
     # Get all facilities with capabilities and capacities
-    result = await db.execute(
-        select(Facility).where(Facility.simulated.is_(True)).order_by(Facility.display_name)
-    )
+    stmt = select(Facility).where(Facility.simulated.is_(True))
+    if current_user.role == UserRole.HOSPITAL:
+        stmt = stmt.where(Facility.id == current_user.facility_id)
+    result = await db.execute(stmt.order_by(Facility.display_name))
     facilities = result.scalars().all()
 
     return [FacilitySummary.model_validate(f) for f in facilities]
@@ -163,6 +165,8 @@ async def submit_readiness(
     # Verify facility ownership
     if current_user.role.value == "HOSPITAL" and current_user.facility_id != facility_id:
         raise ForbiddenError("Cannot report for other facility")
+    if data.expected_capacity_version is None and data.count is not None:
+        raise MissingPreconditionError("A capacity update requires expected_capacity_version")
 
     service = ReadinessService(db)
     response = await service.submit_readiness(facility_id, data, current_user)
@@ -173,20 +177,20 @@ async def submit_readiness(
 async def list_hospital_requests(
     facility_id: UUID,
     request: Request,
-    state: str = None,
+    state: RequestState | None = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """List incoming requests for hospital."""
     check_permission(current_user, "request:read")
 
-    if current_user.role.value == "HOSPITAL" and current_user.facility_id != facility_id:
+    if current_user.role != UserRole.HOSPITAL or current_user.facility_id != facility_id:
         raise ForbiddenError("Cannot view other facility requests")
 
     stmt = select(CoordinationRequest).where(CoordinationRequest.facility_id == facility_id)
     if state:
         stmt = stmt.where(CoordinationRequest.state == state)
-    stmt = stmt.order_by(CoordinationRequest.created_at.desc())
+    stmt = stmt.order_by(CoordinationRequest.created_at.desc()).limit(100)
 
     result = await db.execute(stmt)
     requests = result.scalars().all()
