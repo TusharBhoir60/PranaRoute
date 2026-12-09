@@ -1,6 +1,6 @@
 # PranaRoute — Open issues and blocker register
 
-**Version:** 1.2 | **Date:** 2026-12-09 | **Status:** B-001 (PostgreSQL test access) and D-021 (T14 browser acceptance) resolved on `test/p0-browser-validation`. Remaining open gaps: D-022 (deployment accounts/credentials) and independent release review.
+**Version:** 1.3 | **Date:** 2026-12-09 | **Status:** B-001 (PostgreSQL test access), D-021 (T14 browser acceptance), and hosted seed credential hardening resolved on `test/p0-browser-validation` (PR #13). Remaining open items: D-022 (owner execution of external Vercel/Render/Supabase rollout after approval) and final PR #13 merge approval.
 
 **Authority:** [MASTER_PLAN](../01-planning/MASTER_PLAN.md), [TASKS](../03-development/TASKS.md), [ROADMAP](../03-development/ROADMAP.md), [ACCEPTANCE_CRITERIA](../04-quality/ACCEPTANCE_CRITERIA.md). Synthetic demonstration only. Tracking conventions and new identifiers are proposed for team review.
 
@@ -91,3 +91,4 @@ Track due milestone instead of invented dates. Never close based solely on a pro
 | 1.2 | 2026-12-08 | D-013 through D-016 resolved via five feature branches; 43 backend tests pass |
 | 1.3 | 2026-12-08 | All seven feature branches merged (D-013 to D-020 resolved); WebSocket, outbox, frontend integration complete; CI green on main; 43 backend tests pass; deployment prep next |
 | 1.4 | 2026-12-08 | All nine PRs merged (D-013 to D-025 resolved): CSRF protection, HospitalDashboard, alternate offer hospital acceptance, hold timing, Supabase config; 43 backend tests pass; CI green on main; deployment config ready |
+| 1.5 | 2026-12-09 | D-021 verified green on CI run `48216903242` (`4980121`) and release credential hardening verified (`3b59040`; 72 Pytest, 10 Vitest, 22 Playwright); D-022 gated cleanly pending owner approval to deploy |

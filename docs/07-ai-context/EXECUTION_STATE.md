@@ -1,20 +1,20 @@
 # Execution state and resume checkpoint
 
-**Version:** 1.5 | **Date:** 2026-12-09 | **Status:** P0 backend, unit, and browser acceptance suites passing on `test/p0-browser-validation` (PR #13); ready for push, CI verification, and independent release review.
+**Version:** 1.6 | **Date:** 2026-12-09 | **Status:** P0 stabilization CI green (`48216903242` at `4980121`) and release credential hardening (`3b590402179e526c165531bc2cb290de2b5c23c`) verified locally on `test/p0-browser-validation` (PR #13); pushing tracking update for final CI check and independent merge sign-off.
 
-**State:** IN_REVIEW for P0 stabilization gate (DEV-028 / MS05). Local verification passed: 59/59 backend Pytest tests (PostgreSQL), 9/9 Vitest tests, ESLint/tsc/build, Ruff check/format, `deploy/check_config.py`, `docker compose config --quiet`, and 22/22 Playwright full-stack browser tests. Prototype URL NOT_DEPLOYED.
+**State:** IN_REVIEW for P0 stabilization and release-hardening gate (DEV-028 / MS05). Remote CI run `48216903242` passed 7/7 jobs at `498012181676ac8b495a17139c6ac52abf2f7112`. Local post-hardening verification at `3b590402179e526c165531bc2cb290de2b5c23c` passed: 72/72 backend Pytest tests (PostgreSQL), 10/10 Vitest tests, ESLint/tsc/Vercel Vite build (`0` `demo123` occurrences in `dist/`), Ruff check/format, CLI `APP_ENV=staging` seed lifecycle verification, `deploy/check_config.py`, `docker compose config --quiet`, and 22/22 Playwright full-stack browser tests. Prototype URL NOT_DEPLOYED.
 
-| Field | Value |
+| Field | Current value |
 |---|---|
-| Active package | WP05 (DEV-028 P0 acceptance gate) |
-| Last verified remote | `origin/main` `8c29db2415b52a0f38aa9adfe262431a5b670f47` / `origin/test/p0-browser-validation` `530e0530e460cd6635f0e32f9af47e2fe890d3b7` |
-| Current branch / base | `test/p0-browser-validation` / `main` |
+| Active package | WP05 (DEV-028 P0 acceptance & release-hardening gate) |
+| Last verified CI | PR #13 run `48216903242` (`498012181676ac8b495a17139c6ac52abf2f7112`) — 7/7 jobs green |
+| Latest code commit | `3b590402179e526c165531bc2cb290de2b5c23c` (`test/p0-browser-validation` / `main` at `8c29db2415b52a0f38aa9adfe262431a5b670f47`) |
 | Active PRs | PR #13 (`https://github.com/TusharBhoir60/PranaRoute/pull/13`) |
-| Completed DEV IDs | DEV-001 (authorized), DEV-002 (DONE); DEV-003–028 implemented and verified in `IN_REVIEW` pending remote CI and independent review |
-| Next authorized action | Push `test/p0-browser-validation`, verify remote CI on PR #13, complete independent review before merging or deploying |
+| Completed DEV IDs | DEV-001 (authorized), DEV-002 (DONE); DEV-003–028 implemented and verified in `IN_REVIEW` pending final CI check and merge approval |
+| Next authorized action | Verify final CI run on PR #13 and await independent maintainer merge approval before hosted rollout |
 | Submission URL | NOT_DEPLOYED |
-| Release mode | Full backend-connected mode with WebSocket + CSRF + snapshot recovery; fixture preview explicitly separated |
-| Critical blockers | No Vercel/Render/Supabase deployment credentials; independent release review pending |
+| Release mode | Full backend-connected mode with WebSocket + CSRF + snapshot recovery; hosted seed requires private `DEMO_USER_PASSWORD` / `DEMO_USER_PASSWORDS`; compiled frontend omits local password shortcuts |
+| Critical blockers | Live hosted deployment awaits owner release execution/sign-off (not executed in PR stabilization) |
 
 
 ## DEV-028 browser stabilization checkpoint
@@ -30,6 +30,10 @@
   - `apps/web/src/features/hospital/HospitalDashboard.tsx`: added UNRECONCILED review status and at-risk hold guidance; `backend/app/services/incident.py`: same-destination confirmation no longer bumps `destination_revision`.
   - `apps/web/tests/t14-acceptance.spec.ts`: fixed admin evidence regex colliding with `"vitals.updated"` event name and added T01/T03 ETT breakdown, T07 capacity drop at-risk, T08 hold renewal + UNRECONCILED handover, and T12 role route/Dispatch alert browser tests (22 total).
 - Verification environment: sandboxed local PostgreSQL 14.25 (separate `pranaroute_test` for Pytest and freshly migrated + double-seeded `pranaroute` for Playwright), FastAPI/Uvicorn (`--workers 1`, Redis unset), and production `vite build` + `vite preview`. Also verified `vite build` with Vercel `build.env` (`VITE_DISABLE_WEBSOCKET=true`). Note: local PostgreSQL version in sandbox is 14.25 (Compose/CI target PostgreSQL 16).
+- Post-CI release-hardening increment (`3b590402179e526c165531bc2cb290de2b5c23c`):
+  - `backend/app/core/config.py` & `backend/app/cli/seed.py`: preserve `"demo123"` deterministically under `APP_ENV=demo` / `test`, while requiring private operator credentials (`DEMO_USER_PASSWORD` / `DEMO_USER_PASSWORDS`, minimum 12 chars, rejecting `"demo123"` and blank values) under `APP_ENV=staging` / `production`; safely remediate legacy `"demo123"` hashes in hosted mode, preserve existing custom credentials unless `--rotate-passwords` or `DEMO_USER_ROTATE_PASSWORDS=true` is passed, and fail atomically on role/facility/crew conflicts.
+  - `apps/web/src/pages/LoginPage.tsx`: keep role-selection shortcuts out of production bundles (`vite build` + `vercel.json` produce zero `"demo123"` occurrences across `.js` and `.js.map`).
+  - `backend/tests/test_seed.py` & `apps/web/src/__tests__/App.test.tsx`: added 13 backend PostgreSQL seed hardening tests (`72/72` Pytest passing) and 1 frontend login-hardening test (`10/10` Vitest passing), plus CLI `APP_ENV=staging` seed lifecycle verification and updated `docs/05-operations/DEPLOYMENT_GUIDE.md`, `deploy/.env.example.backend`, `deploy/DEPLOYMENT_CHECKLIST.md`, and `deploy/check_config.py`.
 - Closure requires pushing to PR #13, green remote CI across all jobs (including `browser-acceptance` on PostgreSQL 16), and independent review before merging or cloud deployment. See [progress evidence](../06-tracking/PROGRESS.md#dev-028-stabilization-evidence).
 
 At every coherent checkpoint update with timestamp, DEV/MS and work package IDs, actual branch and SHA, PR URLs, CI run/check results, executed commands + exit statuses, remaining issues, next dependency-ready task, and deployment URL/source SHA/verification details if available. Never include access tokens, cookies or passwords. Keep PROGRESS, HANDOFF, DECISIONS, ISSUES and SESSION_LOG consistent. Record a commit's SHA in a subsequent checkpoint or PR body, not as its own self-referential hash. On restart inspect actual Git state/PRs, compare to checkpoint, reconcile drift, resume without recreating finished work. Before context limits, save and push permitted changes and record any incomplete work honestly.

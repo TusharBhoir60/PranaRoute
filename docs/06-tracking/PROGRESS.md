@@ -1,6 +1,6 @@
 # PranaRoute — Canonical progress tracker
 
-**Version:** 1.7 | **Date:** 2026-12-09 | **Status:** P0 stabilization verified on `test/p0-browser-validation` (PR #13): 59 backend Pytest tests, 9 Vitest tests, and 22 Playwright browser acceptance tests pass against real PostgreSQL. Independent review and remote CI check next.
+**Version:** 1.8 | **Date:** 2026-12-09 | **Status:** P0 stabilization and release hardening verified on `test/p0-browser-validation` (PR #13): CI run `48216903242` passed 7/7 jobs at `4980121`, and post-hardening local verification at `3b59040` passes 72 backend Pytest tests, 10 Vitest tests, and 22 Playwright browser acceptance tests against real PostgreSQL. Ready for final CI verification on this tracking commit and independent release sign-off.
 
 **Authority:** [MASTER_PLAN](../01-planning/MASTER_PLAN.md), [TASKS](../03-development/TASKS.md), [ROADMAP](../03-development/ROADMAP.md), [ACCEPTANCE_CRITERIA](../04-quality/ACCEPTANCE_CRITERIA.md). Synthetic demonstration only. Tracking conventions and new identifiers are proposed for team review.
 
@@ -89,7 +89,7 @@ Do not change a task to READY until its dependencies and required approvals are 
 | DEV-025 | 05/A | IN_REVIEW | PASS (T08) | `tests/test_lifecycle.py`: handover consumes once, UNRECONCILED when it cannot |
 | DEV-026 | 05/D+C | IN_REVIEW | PASS (T11) | `feat/backend-snapshot-recovery`: snapshot endpoint with 4 tests |
 | DEV-027 | 05/D | IN_REVIEW | PASS (DEV-027) | `feat/websocket-outbox`: WebSocket endpoint with token auth |
-| DEV-028 | 05/all | IN_PROGRESS | NOT_RUN | P0 acceptance gate in progress |
+| DEV-028 | 05/all | IN_REVIEW | PASS (T01–T14) | PR #13 CI run `48216903242` green (7/7 jobs at `4980121`); release hardening `3b59040` verified locally (72 Pytest, 10 Vitest, 22 Playwright) |
 | DEV-029 | 06/B | NOT_STARTED | NOT_RUN | — |
 | DEV-030 | 06/C | NOT_STARTED | NOT_RUN | — |
 | DEV-031 | 06/B | NOT_STARTED | NOT_RUN | — |
@@ -150,6 +150,8 @@ Next task and owner:
 | 1.4 | 2026-12-08 | Five feature branches complete: frontend fixture separation (D-013), snapshot recovery T11 (4 tests), alternate offers T09, fixture routing T13, hold-window ETA D-016. 43 backend tests pass. CI pending on branches. |
 | 1.5 | 2026-12-08 | All seven feature branches merged to main (`c5b310a`): frontend fixture separation, snapshot recovery, alternate offers, fixture routing, hold-window ETA, WebSocket/outbox, frontend-backend integration. 43 backend tests pass. CI green on main (run 47971765782). T01–T13 have backend evidence; T14 in progress. |
 | 1.6 | 2026-12-08 | All nine PRs merged to main (`80cfbeb`): frontend fixture separation, snapshot recovery, alternate offers, fixture routing, hold-window ETA, WebSocket/outbox, frontend-backend integration, CSRF protection, HospitalDashboard, alternate offer semantics. 43 backend tests pass. CI green on main (run 47991535159). T01–T13 have backend evidence; T14 in progress. |
+| 1.7 | 2026-12-09 | P0 browser stabilization on `test/p0-browser-validation` (PR #13): CI run `48216903242` green at `4980121` (7/7 jobs, 59 Pytest, 9 Vitest, 22 Playwright on PostgreSQL 16). |
+| 1.8 | 2026-12-09 | Release credential hardening (`3b59040`): private hosted seed credentials (`DEMO_USER_PASSWORD`/`DEMO_USER_PASSWORDS`/`--rotate-passwords`), compiled bundle credential scrubbing, updated `DEPLOYMENT_GUIDE.md`; 72 Pytest, 10 Vitest, 22 Playwright passing locally. |
 
 
 ## Autonomous launch addendum
@@ -158,7 +160,7 @@ Original baseline: 47 documents. Autonomous execution adds seven files (54 total
 
 ## DEV-028 stabilization evidence
 
-The latest checkpoint supersedes the earlier application evidence above. Scope is the synthetic local P0 demonstration in [PR #13](https://github.com/TusharBhoir60/PranaRoute/pull/13). See the [execution checkpoint](../07-ai-context/EXECUTION_STATE.md#dev-028-browser-stabilization-checkpoint) for the starting state and reproduced failures.
+The latest checkpoint supersedes the earlier application evidence above. Scope is the synthetic local P0 demonstration and release hardening in [PR #13](https://github.com/TusharBhoir60/PranaRoute/pull/13). CI run `48216903242` (`498012181676ac8b495a17139c6ac52abf2f7112`) passed all 7 jobs on PostgreSQL 16 (Secret & Safety Check, Lint & Typecheck, Backend Tests 59/59, Frontend Tests 9/9, Frontend Build, Browser Acceptance 22/22, Docker Build). Subsequent commit `3b590402179e526c165531bc2cb290de2b5c23c` added hosted credential hardening (`test_seed.py`, `LoginPage.tsx`, `DEPLOYMENT_GUIDE.md`) and passed Ruff, `deploy/check_config.py`, `docker compose config --quiet`, ESLint/tsc/Vite build (0 `'demo123'` matches in `dist/`), 10/10 Vitest, 72/72 backend Pytest, CLI `APP_ENV=staging` seed lifecycle verification, and 22/22 Playwright tests locally. See the [execution checkpoint](../07-ai-context/EXECUTION_STATE.md#dev-028-browser-stabilization-checkpoint) for full details.
 
 Verification uses these entry points. Required database and server settings are documented in the [local runbook](../03-development/ENVIRONMENT_SETUP.md) and [deployment verification](../05-operations/DEPLOYMENT_GUIDE.md#verification).
 
