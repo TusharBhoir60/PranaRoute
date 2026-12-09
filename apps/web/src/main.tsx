@@ -7,6 +7,7 @@ import './index.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {
+    mutations: { networkMode: 'always', retry: false },
     queries: {
       staleTime: 5000,
       refetchOnWindowFocus: false,

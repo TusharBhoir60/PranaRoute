@@ -6,6 +6,15 @@ import App from '@/App'
 import { api, ApiError } from '@/api/client'
 import { useAuthStore } from '@/features/auth/store'
 
+vi.mock('@/features/crew/CrewDashboard', () => ({
+  default: () => <h1>Crew dashboard</h1>,
+}))
+vi.mock('@/features/dispatch/DispatchDashboard', () => ({
+  default: () => <h1>Dispatch dashboard</h1>,
+}))
+vi.mock('@/features/hospital/HospitalDashboard', () => ({
+  default: () => <h1>Hospital dashboard</h1>,
+}))
 vi.mock('@/features/admin/AdminDashboard', () => ({
   default: () => <h1>Admin dashboard</h1>,
 }))
@@ -58,5 +67,25 @@ describe('App', () => {
 
     expect(await screen.findByRole('heading', { name: 'Admin dashboard' })).toBeInTheDocument()
     expect(window.localStorage.getItem('pranaroute-auth')).toBeNull()
+  })
+
+  it.each([
+    ['CREW', '/crew', 'Crew dashboard'],
+    ['DISPATCH', '/dispatch', 'Dispatch dashboard'],
+    ['HOSPITAL', '/hospital', 'Hospital dashboard'],
+    ['ADMIN', '/admin', 'Admin dashboard'],
+  ] as const)('renders %s dashboard through Layout', async (role, path, heading) => {
+    vi.mocked(api.getMe).mockResolvedValue({
+      id: `synthetic-${role.toLowerCase()}`,
+      login: role.toLowerCase(),
+      role,
+      facility_id: role === 'HOSPITAL' ? 'fac-1' : null,
+      active: true,
+      created_at: '2026-12-08T00:00:00Z',
+    })
+    renderApp(path)
+
+    expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: 'Main navigation' })).toBeInTheDocument()
   })
 })

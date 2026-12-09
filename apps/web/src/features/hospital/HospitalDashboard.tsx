@@ -1,351 +1,281 @@
-import { Shield, AlertTriangle, Clock, CheckCircle, XCircle, RefreshCw } from 'lucide-react'
-import { useState } from 'react'
-import { useQuery, useMutation, useQueryClient, UseMutationResult } from '@tanstack/react-query'
+import { useState, type FormEvent } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/api/client'
+import { useIncidentRecovery } from '@/api/useIncidentRecovery'
+import { Hospital, HospitalRequestListItem, Incident, OperationalStatus, ResourceCapacitySummary } from '@/api/types'
+import { HoldStatus } from '@/components/IncidentCoordination'
+import { REQUEST_LABELS, useClock } from '@/components/incidentStatus'
+import WorkflowDialog from '@/components/WorkflowDialog'
 import { useAuthStore } from '@/features/auth/store'
 
-const STATE_COLORS: Record<string, string> = {
-  PENDING: 'bg-warning-50 text-warning-700 border-warning-200',
-  ACCEPTED_HELD: 'bg-primary-50 text-primary-700 border-primary-200',
-  ACCEPTED_OFFER: 'bg-blue-50 text-blue-700 border-blue-200',
-  REJECTED: 'bg-danger-50 text-danger-700 border-danger-200',
-  TIMED_OUT: 'bg-gray-50 text-gray-700 border-gray-200',
-  CANCELLED: 'bg-gray-50 text-gray-700 border-gray-200',
-  CAPACITY_CONFLICT: 'bg-danger-50 text-danger-700 border-danger-200',
-}
-
-const STATE_LABELS: Record<string, string> = {
-  PENDING: 'Pending',
-  ACCEPTED_HELD: 'Accepted - Held',
-  ACCEPTED_OFFER: 'Accepted - Offer',
-  REJECTED: 'Rejected',
-  TIMED_OUT: 'Timed Out',
-  CANCELLED: 'Cancelled',
-  CAPACITY_CONFLICT: 'Capacity Conflict',
-}
-
-interface HospitalRequestItem {
-  id: string
-  incident_id: string
-  facility_id: string
-  destination_revision: number
-  state: string
-  kind: string
-  bundle: Record<string, number>
-  expires_at: string
-  offer_expires_at: string | null
-  created_at: string
+const REASONS = [
+  ['CAPACITY_UNAVAILABLE', 'Staffed capacity unavailable'],
+  ['SERVICE_UNAVAILABLE', 'Service unavailable'],
+  ['CONTACT_DISPATCH', 'Coordinate through dispatch'],
+]
+const RESOURCE_LABELS: Record<string, string> = {
+  CATH_LAB_SLOT: 'Cath lab slots',
+  MONITORED_BED: 'Monitored beds',
+  RECEIVING_BAY: 'Receiving bays',
+  STROKE_BED: 'Stroke beds',
 }
 
 export default function HospitalDashboard() {
-  const [activeTab, setActiveTab] = useState<'incoming' | 'capacity'>('incoming')
-  const queryClient = useQueryClient()
-  const { user } = useAuthStore()
+  const facilityId = useAuthStore((state) => state.user?.facility_id)
+  const client = useQueryClient()
+  const localNow = useClock()
+  const [selected, setSelected] = useState<string>()
+  const [declining, setDeclining] = useState<HospitalRequestListItem>()
+  const [capacityEdit, setCapacityEdit] = useState<ResourceCapacitySummary>()
+  const [renewing, setRenewing] = useState(false)
+  const [handover, setHandover] = useState(false)
+  const [pulseResult, setPulseResult] = useState('')
+  const { snapshot, snapshotReceivedAt, stale, refresh } = useIncidentRecovery(selected, { websocket: false })
+  const now = snapshot ? Date.parse(snapshot.snapshot_at) + (localNow - snapshotReceivedAt) : localNow
 
-  const facilityId = user?.facility_id
-
-  const { data: incomingRequestsData = [], isLoading } = useQuery({
+  const requests = useQuery<HospitalRequestListItem[]>({
     queryKey: ['hospital-requests', facilityId],
-    queryFn: () => facilityId ? api.listHospitalRequests(facilityId) : [],
-    refetchInterval: 5000,
-    enabled: !!facilityId,
+    queryFn: () => api.listHospitalRequests(facilityId!),
+    enabled: Boolean(facilityId),
+    refetchInterval: 3000,
   })
-
-  const incomingRequests: HospitalRequestItem[] = Array.isArray(incomingRequestsData) ? incomingRequestsData : []
-
-  const acceptMutation = useMutation<string, Error, string>({
-    mutationFn: (requestId: string) => api.acceptRequest(requestId, {
-      expected_request_version: 1,
-      expected_destination_revision: 0,
-    }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['hospital-requests', facilityId] })
+  const hospital = useQuery<Hospital>({
+    queryKey: ['hospital', facilityId],
+    queryFn: () => api.getHospital(facilityId!),
+    enabled: Boolean(facilityId),
+    refetchInterval: 4000,
+  })
+  const receiving = useQuery<Incident[]>({
+    queryKey: ['incidents'],
+    queryFn: () => api.listIncidents(),
+    enabled: Boolean(facilityId),
+    refetchInterval: 3000,
+  })
+  const incident = snapshot?.incident
+  const hold = snapshot?.active_hold
+  const verifiedHold = Boolean(hold && hold.state === 'ACTIVE' && !stale && Date.parse(hold.expires_at) > now)
+  const preAlert = useQuery({
+    queryKey: ['pre-alert', selected, incident?.state_version],
+    queryFn: () => api.getPreAlert(selected!),
+    enabled: Boolean(selected && verifiedHold),
+  })
+  const action = useMutation({
+    mutationFn: (operation: () => Promise<unknown>) => operation(),
+    onSettled: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['hospital-requests', facilityId] }),
+        client.invalidateQueries({ queryKey: ['hospital', facilityId] }),
+        client.invalidateQueries({ queryKey: ['incidents'] }),
+        client.invalidateQueries({ queryKey: ['pre-alert', selected] }),
+        refresh(),
+      ])
     },
   })
-
-  const rejectMutation = useMutation<string, Error, { requestId: string; reason: string }>({
-    mutationFn: ({ requestId, reason }: { requestId: string; reason: string }) => api.rejectRequest(requestId, {
-      expected_request_version: 1,
-      expected_destination_revision: 0,
-      reason,
-    }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['hospital-requests', facilityId] })
-    },
-  })
+  const run = (operation: () => Promise<unknown>, onSuccess?: () => void) => action.mutate(operation, { onSuccess })
+  const decline = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!declining) return
+    const reason = String(new FormData(event.currentTarget).get('reason'))
+    const body = { expected_request_version: declining.version, expected_destination_revision: declining.destination_revision, reason }
+    run(() => declining.kind === 'ALTERNATE' ? api.rejectAlternateHospital(declining.id, body) : api.rejectRequest(declining.id, body),
+      () => setDeclining(undefined))
+  }
+  const accept = (request: HospitalRequestListItem) => {
+    const body = { expected_request_version: request.version, expected_destination_revision: request.destination_revision }
+    run(() => request.kind === 'ALTERNATE' ? api.acceptAlternateHospital(request.id, body) : api.acceptRequest(request.id, body),
+      () => { if (request.kind === 'SELECTED') setSelected(request.incident_id) })
+  }
+  const updateCapacity = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!facilityId || !capacityEdit) return
+    const data = new FormData(event.currentTarget)
+    run(async () => {
+      const result = await api.submitReadiness(facilityId, {
+        resource_type: capacityEdit.resource_type,
+        source_event_id: crypto.randomUUID(),
+        source_version: capacityEdit.version + 1,
+        expected_capacity_version: capacityEdit.version,
+        observed_at: new Date().toISOString(),
+        count: Number(data.get('count')),
+        operational_status: String(data.get('status')) as OperationalStatus,
+        simulated: true,
+      })
+      setPulseResult(result.message)
+    }, () => setCapacityEdit(undefined))
+  }
+  const error = action.error?.message
+  const inDialog = declining || capacityEdit || renewing || handover
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Hospital Dashboard</h1>
-          <p className="text-gray-600 mt-1">Incoming requests and capacity management</p>
-        </div>
-        <button
-          onClick={() => queryClient.invalidateQueries({ queryKey: ['hospital-requests', facilityId] })}
-          disabled={isLoading}
-          className="btn-ghost btn-sm"
-        >
-          <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
-        </button>
-      </div>
+    <div className="space-y-5">
+      <header>
+        <h1 className="text-2xl font-bold">Hospital Dashboard</h1>
+        <p className="text-sm text-gray-600">{hospital.data?.display_name ?? 'Facility coordination'}</p>
+      </header>
+      {!facilityId && <p role="alert">Your account has no receiving facility assignment.</p>}
+      {(requests.isError || hospital.isError || receiving.isError) && <p role="alert" className="text-danger-700">Could not refresh facility coordination.</p>}
+      {error && !inDialog && <p role="alert" className="text-danger-700">{error}</p>}
+      <div className="grid items-start gap-5 xl:grid-cols-2">
+        <section aria-label="Incoming requests" className="space-y-3">
+          <h2 className="font-semibold">Incoming requests</h2>
+          {requests.isLoading && <p>Loading requests…</p>}
+          {requests.data?.length === 0 && <p>No incoming requests.</p>}
+          {requests.data?.map((request) => {
+            const remaining = Math.max(0, Math.ceil((Date.parse(request.expires_at) - now) / 1000))
+            const canRespond = request.state === 'PENDING' && remaining > 0 && !requests.isError
+            return (
+              <article key={request.id} aria-label={`Request for incident #${request.incident_id.slice(0, 8)}`} className="card space-y-2 p-3">
+                <h3 className="font-semibold">Incident #{request.incident_id.slice(0, 8)}</h3>
+                <p className="text-sm">{request.kind === 'ALTERNATE' ? 'Alternate offer request' : 'Selected destination request'}</p>
+                <p className="text-sm font-medium">{request.state === 'PENDING' && !remaining ? 'Response window expired' : REQUEST_LABELS[request.state]}</p>
+                {request.reason_code && <p className="text-sm">{request.reason_code.replace(/_/g, ' ').toLowerCase()}</p>}
+                {request.state === 'PENDING' && <p className="text-sm">Response window · {remaining}s</p>}
+                {request.offer_expires_at && request.state === 'ACCEPTED_OFFER' && (
+                  <p className="text-sm">Offer expires at {new Date(request.offer_expires_at).toLocaleTimeString()}. Capacity has not been reserved.</p>
+                )}
+                {request.kind === 'SELECTED' && (
+                  <p className="text-sm text-gray-600">{Object.entries(request.bundle).map(([resource, units]) => `${RESOURCE_LABELS[resource] ?? resource} ${units}`).join(' · ')}</p>
+                )}
+                {canRespond && (
+                  <div className="flex flex-wrap gap-2">
+                    <button className="btn-primary btn-sm" disabled={action.isPending} onClick={() => accept(request)}>
+                      {request.kind === 'ALTERNATE' ? 'Accept Conditional Offer' : 'Accept Request'}
+                    </button>
+                    <button className="btn-secondary btn-sm" disabled={action.isPending} onClick={() => {
+                      action.reset()
+                      setDeclining(request)
+                    }}>Decline Request</button>
+                  </div>
+                )}
+              </article>
+            )
+          })}
+        </section>
 
-      {/* Demo warning */}
-      <div className="p-4 rounded-lg bg-warning-50 border border-warning-200">
-        <div className="flex items-center gap-2 text-sm text-warning-800">
-          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
-          <span><strong>SYNTHETIC DEMO:</strong> Simulated hospital coordination only.</span>
-        </div>
-      </div>
-
-      {/* Tabs */}
-      <div className="flex gap-4 border-b border-gray-200">
-        <button
-          onClick={() => setActiveTab('incoming')}
-          className={`px-6 py-3 text-sm font-medium border-b-2 ${
-            activeTab === 'incoming'
-              ? 'border-primary-600 text-primary-600'
-              : 'border-transparent text-gray-500 hover:text-gray-700'
-          }`}
-        >
-          Incoming Requests ({incomingRequests.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('capacity')}
-          className={`px-6 py-3 text-sm font-medium border-b-2 ${
-            activeTab === 'capacity'
-              ? 'border-primary-600 text-primary-600'
-              : 'border-transparent text-gray-500 hover:text-gray-700'
-          }`}
-        >
-          Capacity Status
-        </button>
-      </div>
-
-      {activeTab === 'incoming' ? (
-        <IncomingRequestsTab 
-          requests={incomingRequests} 
-          isLoading={isLoading}
-          acceptMutation={acceptMutation}
-          rejectMutation={rejectMutation}
-        />
-      ) : (
-        <CapacityTab facilityId={facilityId ?? undefined} />
-      )}
-    </div>
-  )
-}
-
-interface IncomingRequestsTabProps {
-  requests: HospitalRequestItem[]
-  isLoading: boolean
-  acceptMutation: UseMutationResult<string, Error, string, unknown>
-  rejectMutation: UseMutationResult<string, Error, { requestId: string; reason: string }, unknown>
-}
-
-function IncomingRequestsTab({ requests, isLoading, acceptMutation, rejectMutation }: IncomingRequestsTabProps) {
-  if (isLoading) {
-    return (
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {[1, 2, 3].map((i) => (
-          <IncidentCardSkeleton key={i} />
-        ))}
-      </div>
-    )
-  }
-
-  if (requests.length === 0) {
-    return (
-      <div className="card p-12 text-center">
-        <Shield className="w-12 h-12 text-gray-300 mx-auto mb-4" />
-        <h3 className="text-lg font-medium text-gray-900 mb-1">No incoming requests</h3>
-        <p className="text-gray-500">Requests from ambulances will appear here</p>
-      </div>
-    )
-  }
-
-  return (
-    <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-      {requests.map((req) => {
-        return (
-          <RequestCard 
-            key={req.id} 
-            request={req}
-            onAccept={acceptMutation.mutate}
-            onReject={rejectMutation.mutate}
-            isAccepting={acceptMutation.isPending}
-            isRejecting={rejectMutation.isPending}
-          />
-        )
-      })}
-    </div>
-  )
-}
-
-interface RequestCardProps {
-  request: HospitalRequestItem
-  onAccept: (requestId: string) => void
-  onReject: ({ requestId, reason }: { requestId: string; reason: string }) => void
-  isAccepting: boolean
-  isRejecting: boolean
-}
-
-function RequestCard({ request, onAccept, onReject, isAccepting, isRejecting }: RequestCardProps) {
-  const colorClass = STATE_COLORS[request.state] || STATE_COLORS.PENDING
-  const stateLabel = STATE_LABELS[request.state] || request.state
-  const expiresAt = new Date(request.expires_at)
-  const now = new Date()
-  const secondsRemaining = Math.max(0, Math.floor((expiresAt.getTime() - now.getTime()) / 1000))
-  const isPending = request.state === 'PENDING'
-
-  const handleAccept = () => {
-    if (isPending && !isAccepting) {
-      onAccept(request.id)
-    }
-  }
-
-  const handleReject = () => {
-    if (isPending && !isRejecting) {
-      const reason = prompt('Reason for declining (optional):') || 'DECLINED'
-      onReject({ requestId: request.id, reason })
-    }
-  }
-
-  return (
-    <article className={`card p-4 border transition-all ${colorClass.replace('bg-', 'border-')}`}>
-      <div className="flex items-start justify-between mb-3">
-        <div className="flex items-center gap-2">
-          <div className={`p-2 rounded-lg ${colorClass}`}>
-            {request.state === 'PENDING' && (
-              <svg className="w-4 h-4 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-              </svg>
+        <div className="space-y-5">
+          <section aria-label="Receiving incidents" className="card space-y-3 p-4">
+            <h2 className="font-semibold">Receiving incidents</h2>
+            {receiving.data?.length === 0 && <p>No receiving incidents.</p>}
+            <ul className="space-y-2">
+              {receiving.data?.map((entry) => (
+                <li key={entry.id}>
+                  <button className="btn-secondary btn-sm" aria-pressed={selected === entry.id}
+                    onClick={() => { action.reset(); setSelected(entry.id) }}>
+                    Open Incident #{entry.id.slice(0, 8)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {incident && (
+              <section aria-label="Receiving details" className="space-y-3 border-t border-gray-200 pt-3 text-sm">
+                {stale && <p role="alert" className="text-warning-800">Receiving details may be stale.</p>}
+                <h3 className="font-semibold">Incident #{incident.id.slice(0, 8)}</h3>
+                <p>{incident.state === 'ARRIVED' ? 'Crew arrival recorded' : incident.state === 'HANDED_OVER' ? 'Handover completed' : 'Awaiting arrival'}</p>
+                {incident.handover_accounting_status && <p>Handover accounting · {incident.handover_accounting_status}</p>}
+                {incident.handover_accounting_status === 'UNRECONCILED' && (
+                  <p role="status" className="text-warning-800">Handover recorded; resource accounting needs review.</p>
+                )}
+                <HoldStatus hold={hold} stale={stale} now={now} />
+                {hold?.at_risk && !stale && (
+                  <p role="alert" className="text-warning-800">Capacity changed — contact dispatch or crew; do not assume readiness.</p>
+                )}
+                {verifiedHold && hold && (
+                  <div className="flex flex-wrap gap-2">
+                    <button className="btn-secondary btn-sm" disabled={action.isPending} onClick={() => { action.reset(); setRenewing(true) }}>Renew Hold</button>
+                    <button className="btn-secondary btn-sm" disabled={action.isPending} onClick={() => run(() => api.releaseHold(hold.id, {
+                      expected_hold_version: hold.version, reason: 'HOSPITAL_RELEASE',
+                    }))}>Release Hold</button>
+                  </div>
+                )}
+                {verifiedHold && preAlert.data && (
+                  <section aria-label="Synthetic pre-alert" className="rounded-lg bg-primary-50 p-3">
+                    <h4 className="font-semibold">Synthetic pre-alert</h4>
+                    <p>{preAlert.data.pathway_code} · {preAlert.data.acuity_code}</p>
+                    {Object.entries(preAlert.data.vitals ?? {}).map(([key, value]) => (
+                      <p key={key}>{key.replace(/_/g, ' ')} · {value}</p>
+                    ))}
+                    <p>Observed {new Date(preAlert.data.observed_at).toLocaleTimeString()}</p>
+                  </section>
+                )}
+                {incident.state === 'ARRIVED' && (
+                  <button className="btn-primary" disabled={stale || action.isPending} onClick={() => { action.reset(); setHandover(true) }}>
+                    Hospital Handover
+                  </button>
+                )}
+              </section>
             )}
-            {request.state === 'ACCEPTED_HELD' && <CheckCircle className="w-4 h-4 text-green-500" />}
-            {request.state === 'ACCEPTED_OFFER' && <Clock className="w-4 h-4 text-blue-500" />}
-            {request.state === 'REJECTED' || request.state === 'TIMED_OUT' || request.state === 'CAPACITY_CONFLICT' && <XCircle className="w-4 h-4 text-red-500" />}
-          </div>
-          <div>
-            <h4 className="font-semibold text-gray-900 truncate">Incident {request.incident_id.slice(0, 8)}</h4>
-            <p className="text-sm text-gray-600">Request {request.id.slice(0, 8)}</p>
-          </div>
-        </div>
-        <span className={`px-2 py-1 rounded text-xs font-medium ${colorClass}`}>
-          {stateLabel}
-        </span>
-      </div>
+          </section>
 
-      <div className="space-y-2 mb-3">
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-gray-500">Bundle:</span>
-          <span className="font-medium text-gray-900">
-            {Object.entries(request.bundle).map(([resource, units]) => (
-              <span key={resource}>{resource}: {units} units</span>
-            ))}
-          </span>
-        </div>
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-gray-500">Expires in:</span>
-          <span className={`font-mono text-sm ${secondsRemaining < 10 ? 'text-danger-600 font-bold' : 'text-gray-700'}`}>
-            {secondsRemaining}s
-          </span>
+          <section aria-label="Resource availability" className="card space-y-3 p-4">
+            <h2 className="font-semibold">Resource availability</h2>
+            <p className="text-sm text-gray-600">Staffed free counts include units earmarked by active holds. Acceptance checks the complete bundle.</p>
+            {pulseResult && <p role="status">{pulseResult}</p>}
+            <ul className="space-y-2">
+              {hospital.data?.resource_capacities?.map((capacity) => (
+                <li key={capacity.resource_type} className="flex flex-wrap items-center justify-between gap-2 border-t py-2 text-sm">
+                  <div>
+                    <p className="font-medium">{RESOURCE_LABELS[capacity.resource_type] ?? capacity.resource_type} · {capacity.staffed_free_count} free</p>
+                    <p className="text-gray-600">{capacity.operational_status.toLowerCase()} · Observed {new Date(capacity.observed_at).toLocaleString()}</p>
+                  </div>
+                  <button className="btn-secondary btn-sm" disabled={action.isPending || hospital.isError}
+                    onClick={() => { action.reset(); setCapacityEdit(capacity) }}>Report {RESOURCE_LABELS[capacity.resource_type] ?? capacity.resource_type}</button>
+                </li>
+              ))}
+            </ul>
+          </section>
         </div>
       </div>
-
-      <div className="pt-3 border-t border-gray-100 flex gap-2">
-        <button
-          className="flex-1 btn-success btn-sm"
-          disabled={!isPending || isAccepting}
-          onClick={handleAccept}
-        >
-          {isAccepting ? 'Accepting...' : 'Accept'}
-        </button>
-        <button
-          className="flex-1 btn-danger btn-sm"
-          disabled={!isPending || isRejecting}
-          onClick={handleReject}
-        >
-          {isRejecting ? 'Declining...' : 'Decline'}
-        </button>
-      </div>
-
-      {secondsRemaining <= 0 && request.state === 'PENDING' && (
-        <div className="mt-3 p-2 rounded-lg bg-danger-50 text-danger-700 text-xs text-center">
-          Request has timed out
-        </div>
+      {declining && (
+        <WorkflowDialog title="Decline Hospital Request" onClose={() => setDeclining(undefined)}>
+          {error && <p className="text-danger-700" role="alert">{error}</p>}
+          <form className="space-y-3" onSubmit={decline}>
+            <label className="label" htmlFor="decline-reason">Rejection reason</label>
+            <select id="decline-reason" name="reason" className="input" required defaultValue="">
+              <option value="">Select a reason</option>
+              {REASONS.map(([code, label]) => <option value={code} key={code}>{label}</option>)}
+            </select>
+            <button className="btn-danger" disabled={action.isPending}>Confirm Decline</button>
+          </form>
+        </WorkflowDialog>
       )}
-    </article>
-  )
-}
-
-function CapacityTab({ facilityId: _facilityId }: { facilityId: string | undefined }) {
-  // In a real implementation, this would fetch from the API
-  // For now, show placeholder
-  return (
-    <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-      <CapacityCard
-        title="Cath Lab Slots"
-        free={2}
-        total={2}
-        status="OPEN"
-        dataQuality="HIGH"
-      />
-      <CapacityCard
-        title="Monitored Beds"
-        free={4}
-        total={5}
-        status="OPEN"
-        dataQuality="HIGH"
-      />
-      <CapacityCard
-        title="Receiving Bays"
-        free={3}
-        total={3}
-        status="OPEN"
-        dataQuality="MEDIUM"
-      />
-    </div>
-  )
-}
-
-function CapacityCard({ title, free, total, status, dataQuality }: { title: string; free: number; total: number; status: string; dataQuality: string }) {
-  const qualityColor = {
-    HIGH: 'bg-green-100 text-green-700',
-    MEDIUM: 'bg-yellow-100 text-yellow-700',
-    LOW: 'bg-orange-100 text-orange-700',
-    UNKNOWN: 'bg-gray-100 text-gray-700',
-  }[dataQuality]
-
-  return (
-    <div className="card p-5">
-      <div className="flex items-center justify-between mb-3">
-        <span className="font-medium text-gray-900">{title}</span>
-        <span className={`px-2 py-1 rounded text-xs font-medium ${qualityColor}`}>{dataQuality}</span>
-      </div>
-      <div className="text-3xl font-bold text-gray-900 mb-1">{free}</div>
-      <div className="text-xs text-gray-500 mb-3">
-        {free} of {total} staffed units free
-      </div>
-      <div className="flex items-center gap-2 text-sm">
-        <span className={`w-2.5 h-2.5 rounded-full ${status === 'OPEN' ? 'bg-green-500' : 'bg-red-500'}`} />
-        <span className="text-gray-600 capitalize">{status}</span>
-      </div>
-    </div>
-  )
-}
-
-function IncidentCardSkeleton() {
-  return (
-    <div className="card animate-pulse">
-      <div className="card-body space-y-4">
-        <div className="h-4 w-3/4 bg-gray-200 rounded" />
-        <div className="h-4 w-1/2 bg-gray-200 rounded" />
-        <div className="h-4 w-full bg-gray-200 rounded" />
-        <div className="h-4 w-full bg-gray-200 rounded" />
-        <div className="h-10 w-full bg-gray-200 rounded" />
-      </div>
+      {capacityEdit && (
+        <WorkflowDialog title="Report Synthetic Capacity" onClose={() => setCapacityEdit(undefined)}>
+          {error && <p className="text-danger-700" role="alert">{error}</p>}
+          <form className="space-y-3" onSubmit={updateCapacity}>
+            <p>{RESOURCE_LABELS[capacityEdit.resource_type] ?? capacityEdit.resource_type}</p>
+            <label className="label" htmlFor="capacity-count">Staffed free units</label>
+            <input className="input" id="capacity-count" name="count" type="number" required min={0} defaultValue={capacityEdit.staffed_free_count} />
+            <label className="label" htmlFor="capacity-status">Operational status</label>
+            <select className="input" id="capacity-status" name="status" defaultValue={capacityEdit.operational_status}>
+              {['OPEN', 'DEGRADED', 'CLOSED', 'UNKNOWN'].map((status) => <option key={status}>{status}</option>)}
+            </select>
+            <button className="btn-primary" disabled={action.isPending}>Save Capacity Report</button>
+          </form>
+        </WorkflowDialog>
+      )}
+      {renewing && hold && (
+        <WorkflowDialog title="Renew Hold" onClose={() => setRenewing(false)}>
+          {error && <p className="text-danger-700" role="alert">{error}</p>}
+          <form className="space-y-3" onSubmit={(event) => {
+            event.preventDefault()
+            const eta = Number(new FormData(event.currentTarget).get('eta'))
+            run(() => api.renewHold(hold.id, { expected_hold_version: hold.version, latest_eta_minutes: eta }), () => setRenewing(false))
+          }}>
+            <label className="label" htmlFor="renewal-eta">Updated ETA in minutes</label>
+            <input className="input" id="renewal-eta" name="eta" type="number" min={0} required />
+            <button className="btn-primary" disabled={action.isPending || !verifiedHold}>Confirm Renewal</button>
+          </form>
+        </WorkflowDialog>
+      )}
+      {handover && incident && (
+        <WorkflowDialog title="Hospital Handover" onClose={() => setHandover(false)}>
+          {error && <p className="text-danger-700" role="alert">{error}</p>}
+          <p>Confirm receipt of the synthetic incident. The server records resource accounting once.</p>
+          <button className="btn-primary" disabled={action.isPending || stale} onClick={() => run(() => api.handover(incident.id, {
+            expected_state_version: incident.state_version, acknowledgement: true,
+          }), () => setHandover(false))}>Confirm Handover</button>
+        </WorkflowDialog>
+      )}
     </div>
   )
 }

@@ -65,3 +65,24 @@ it('recovers from a sequence gap and ignores a duplicate committed notification'
   await waitFor(() => expect(result.current.stale).toBe(false))
   expect(result.current.snapshot?.next_sequence).toBe(5)
 })
+
+it('uses snapshot polling cleanly when websocket transport is disabled', async () => {
+  const incident = DEMO_INCIDENTS[0]
+  const snapshot: IncidentSnapshot = {
+    incident,
+    events: [],
+    next_sequence: 1,
+    snapshot_at: new Date().toISOString(),
+  }
+  vi.spyOn(api, 'getSnapshot').mockResolvedValue(snapshot)
+  const queryClient = new QueryClient()
+  const { result } = renderHook(() => useIncidentRecovery(incident.id, { websocket: false }), {
+    wrapper: ({ children }: PropsWithChildren) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  })
+
+  await waitFor(() => expect(result.current.stale).toBe(false))
+  expect(result.current.status).toBe('polling')
+  expect(result.current.snapshot?.incident.id).toBe(incident.id)
+})

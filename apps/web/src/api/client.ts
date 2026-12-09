@@ -1,7 +1,7 @@
 import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig } from 'axios'
 import { DEMO_INCIDENTS, DEMO_HOSPITALS, DEMO_RANKED, DEMO_EXCLUDED, DEMO_USER } from '@/data/fixtures'
 import type {
-  ErrorResponse, EventsListResponse, Hospital, HospitalRequestListItem, Incident, IncidentSnapshot, PreAlert, RankResponse,
+  CrewSummary, ErrorResponse, EventsListResponse, Hospital, HospitalRequestListItem, Incident, IncidentSnapshot, PreAlert, RankResponse,
   Request, RequestAcceptRequest, RequestRejectRequest, User,
 } from '@/api/types'
 
@@ -324,6 +324,11 @@ export class ApiClient {
     }
     const response = await this.client.get('/incidents', { params })
     return response.data
+  }
+
+  async listCrews(): Promise<CrewSummary[]> {
+    this.requireBackend()
+    return (await this.client.get<CrewSummary[]>('/incidents/crews')).data
   }
 
   async getIncident(id: string) {
