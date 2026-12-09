@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
 from app.core.auth import hash_password
@@ -51,6 +52,19 @@ def _reset_and_migrate() -> None:
     from alembic import command
     from alembic.config import Config
     from sqlalchemy import create_engine as create_sync_engine
+
+    async_url = make_url(TEST_DATABASE_URL)
+    sync_url = make_url(TEST_DATABASE_URL_SYNC)
+    if (
+        os.environ.get("APP_ENV") != "test"
+        or sync_url.host not in {"localhost", "127.0.0.1", "::1", "db", "postgres"}
+        or not (sync_url.database or "").endswith("_test")
+        or (async_url.host, async_url.port, async_url.database)
+        != (sync_url.host, sync_url.port, sync_url.database)
+    ):
+        raise RuntimeError(
+            "Pytest requires APP_ENV=test and matching disposable local PostgreSQL URLs"
+        )
 
     sync_engine = create_sync_engine(TEST_DATABASE_URL_SYNC)
     with sync_engine.begin() as conn:
@@ -89,15 +103,18 @@ async def test_engine() -> AsyncGenerator[AsyncEngine, None]:
 @pytest.fixture
 async def db_session(test_engine: AsyncEngine) -> AsyncGenerator[AsyncSession, None]:
     """Create a database session for testing with transaction rollback."""
-    # Use engine.begin() to get a connection with an active transaction
-    async with test_engine.begin() as conn:
-        # Create session bound to this connection - it will automatically join the connection's transaction
-        session = AsyncSession(bind=conn, expire_on_commit=False, autoflush=False)
+    async with test_engine.connect() as conn:
+        transaction = await conn.begin()
         try:
-            yield session
+            async with AsyncSession(
+                bind=conn,
+                expire_on_commit=False,
+                autoflush=False,
+                join_transaction_mode="create_savepoint",
+            ) as session:
+                yield session
         finally:
-            await session.close()
-            # The connection's transaction will be rolled back automatically when the context exits
+            await transaction.rollback()
 
 
 # --- Fixture helpers ---

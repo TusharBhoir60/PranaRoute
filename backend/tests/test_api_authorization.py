@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from app.core.auth import hash_password
 from app.models.coordination import Request, RequestKind, RequestState
 from app.models.facility import Facility, OperationalStatus, ResourceCapacity
-from app.models.incident import ClinicalPayload, Incident, IncidentState
+from app.models.incident import ClinicalPayload, Incident, IncidentState, RankSnapshot
 from app.models.user import Crew, CrewMember, User, UserRole
 
 
@@ -39,15 +39,18 @@ async def _setup(test_engine: AsyncEngine) -> dict:
         await session.flush()
 
         for facility in (facility_a, facility_b):
-            session.add(
-                ResourceCapacity(
-                    facility_id=facility.id,
-                    resource_type="CATH_LAB_SLOT",
-                    staffed_free_count=2,
-                    operational_status=OperationalStatus.OPEN,
-                    observed_at=datetime.now(timezone.utc),
-                    version=1,
-                )
+            session.add_all(
+                [
+                    ResourceCapacity(
+                        facility_id=facility.id,
+                        resource_type=resource_type,
+                        staffed_free_count=2,
+                        operational_status=OperationalStatus.OPEN,
+                        observed_at=datetime.now(timezone.utc),
+                        version=1,
+                    )
+                    for resource_type in ("CATH_LAB_SLOT", "MONITORED_BED", "RECEIVING_BAY")
+                ]
             )
 
         crew = Crew(demo_label=f"Ambulance {uuid4().hex[:6]}")
@@ -57,6 +60,7 @@ async def _setup(test_engine: AsyncEngine) -> dict:
         incident = Incident(
             crew_id=crew.id,
             state=IncidentState.EN_ROUTE,
+            destination_facility_id=facility_a.id,
             location_ref="Synthetic Location, Mumbai",
             simulated=True,
         )
@@ -71,13 +75,25 @@ async def _setup(test_engine: AsyncEngine) -> dict:
             )
         )
 
+        snapshot = RankSnapshot(
+            incident_id=incident.id,
+            destination_revision=incident.destination_revision,
+            input_version_refs={},
+            ruleset_version="test",
+            policy_version="test",
+            ranked=[{"facility_id": str(facility_a.id), "travel_minutes": 25}],
+            excluded=[],
+        )
+        session.add(snapshot)
+        await session.flush()
         request = Request(
             incident_id=incident.id,
             facility_id=facility_a.id,
             destination_revision=incident.destination_revision,
             state=RequestState.PENDING,
             kind=RequestKind.SELECTED,
-            bundle={"CATH_LAB_SLOT": 1},
+            bundle={"CATH_LAB_SLOT": 1, "MONITORED_BED": 1, "RECEIVING_BAY": 1},
+            rank_snapshot_id=snapshot.id,
             expires_at=datetime.now(timezone.utc) + timedelta(seconds=60),
             version=1,
         )
@@ -195,7 +211,7 @@ async def test_crew_cannot_read_another_crew_incident(client, test_engine):
     """A crew member cannot read an incident of another crew."""
     setup = await _setup(test_engine)
 
-    token = await _login(client, setup["other_crew_login"])
+    token, _ = await _login(client, setup["other_crew_login"])
     response = await client.get(
         f"/api/v1/incidents/{setup['incident_id']}",
         headers={"Authorization": f"Bearer {token}"},
@@ -209,10 +225,31 @@ async def test_hospital_cannot_read_another_facility_details(client, test_engine
     """A hospital cannot read the details of another facility."""
     setup = await _setup(test_engine)
 
-    token_b = await _login(client, setup["login_b"])
+    token_b, _ = await _login(client, setup["login_b"])
     response = await client.get(
         f"/api/v1/hospitals/{setup['facility_a']}",
         headers={"Authorization": f"Bearer {token_b}"},
     )
 
     assert response.status_code == 403, response.text
+
+
+@pytest.mark.asyncio
+async def test_hospital_cannot_list_crews_but_crew_can(client, test_engine):
+    """Only crew and dispatch can list synthetic crew assignments."""
+    setup = await _setup(test_engine)
+
+    hospital_token, _ = await _login(client, setup["login_a"])
+    denied = await client.get(
+        "/api/v1/incidents/crews",
+        headers={"Authorization": f"Bearer {hospital_token}"},
+    )
+    assert denied.status_code == 403, denied.text
+
+    crew_token, _ = await _login(client, setup["other_crew_login"])
+    allowed = await client.get(
+        "/api/v1/incidents/crews",
+        headers={"Authorization": f"Bearer {crew_token}"},
+    )
+    assert allowed.status_code == 200, allowed.text
+    assert [row["id"] for row in allowed.json()] == [str(setup["other_crew_id"])]

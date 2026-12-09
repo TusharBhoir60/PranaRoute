@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import InvalidTransitionError
 from app.models.coordination import Hold, HoldAllocation, HoldState, RequestState
+from app.models.events import Audit
 from app.models.facility import Facility, OperationalStatus, ResourceCapacity
 from app.models.incident import (
     HandoverAccountingStatus,
@@ -30,7 +31,7 @@ from app.models.user import User
 from app.repositories.coordination import CoordinationRepository
 from app.schemas.hold import HoldReleaseRequest, HoldRenewRequest
 from app.schemas.hospital import ReadinessReportRequest
-from app.schemas.incident import IncidentHandoverRequest
+from app.schemas.incident import IncidentDestinationRequest, IncidentHandoverRequest
 from app.schemas.request import RequestAcceptRequest, RequestCreate
 from app.services.coordination import CoordinationService
 from app.services.incident import IncidentService
@@ -39,13 +40,14 @@ from app.services.readiness import ReadinessService
 
 async def _rank_snapshot(db_session: AsyncSession, incident: Incident, facility: Facility):
     """Persist a rank snapshot that contains the facility."""
+    incident.destination_facility_id = facility.id
     snapshot = RankSnapshot(
         incident_id=incident.id,
         destination_revision=incident.destination_revision,
         input_version_refs={},
         ruleset_version="test-rules-v1",
         policy_version="test-policy-v1",
-        ranked=[{"facility_id": str(facility.id), "score": 1.0}],
+        ranked=[{"facility_id": str(facility.id), "travel_minutes": 25}],
         excluded=[],
     )
     db_session.add(snapshot)
@@ -342,17 +344,28 @@ class TestHandoverConsumption:
         await db_session.flush()
 
         service = IncidentService(db_session)
+        data = IncidentHandoverRequest(
+            expected_state_version=incident.state_version,
+            acknowledgement=True,
+        )
+        key = str(uuid4())
         result = await service.handover(
             incident_id=incident.id,
-            data=IncidentHandoverRequest(
-                expected_state_version=incident.state_version,
-                acknowledgement=True,
-            ),
+            data=data,
             actor=hospital_user,
+            idempotency_key=key,
         )
+        replay = await service.handover(incident.id, data, hospital_user, key)
 
         assert result.state == IncidentState.HANDED_OVER
         assert result.handover_accounting_status == HandoverAccountingStatus.CONSUMED
+        assert replay.state_version == result.state_version
+        audit = (
+            await db_session.scalars(select(Audit).where(Audit.target_ref == str(incident.id)))
+        ).one()
+        assert audit.actor_id == hospital_user.id
+        assert audit.action == "incident.handed_over"
+        assert audit.reason_code == "CONSUMED"
 
         consumed = await db_session.get(Hold, hold.id)
         assert consumed.state == HoldState.CONSUMED
@@ -399,4 +412,35 @@ class TestHandoverConsumption:
         # No fake consumption: the count is untouched and the hold is not revived.
         assert await _free_count(db_session, facility, "CATH_LAB_SLOT") == free_before
         untouched = await db_session.get(Hold, hold.id)
-        assert untouched.state == HoldState.ACTIVE
+        assert untouched.state == HoldState.EXPIRED
+
+    @pytest.mark.asyncio
+    async def test_same_destination_confirmation_does_not_bump_revision(
+        self, db_session, incident_en_route, facility, crew_user
+    ):
+        """Confirming the already-selected destination is a no-op without bumping revision."""
+        service = IncidentService(db_session)
+        first = await service.confirm_destination(
+            incident_en_route.id,
+            IncidentDestinationRequest(
+                facility_id=facility.id,
+                expected_state_version=incident_en_route.state_version,
+                expected_destination_revision=incident_en_route.destination_revision,
+            ),
+            crew_user,
+            str(uuid4()),
+        )
+        rev = first.destination_revision
+        ver = first.state_version
+        same = await service.confirm_destination(
+            incident_en_route.id,
+            IncidentDestinationRequest(
+                facility_id=facility.id,
+                expected_state_version=ver,
+                expected_destination_revision=rev,
+            ),
+            crew_user,
+            str(uuid4()),
+        )
+        assert same.destination_revision == rev
+        assert same.state_version == ver
