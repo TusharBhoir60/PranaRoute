@@ -329,6 +329,7 @@ test('T05 capacity conflict is visible and does not confirm a second hold', asyn
     await expect(hospital.getByRole('alert').filter({ hasText: /capacity|bundle/i })).toBeVisible()
     expect((await snapshot(crew2, second.id)).active_hold).toBeNull()
     await expect(selected(crew2).getByText('No active resource hold shown.', { exact: true })).toBeVisible()
+    await expect(selected(page).getByText('Active resource hold', { exact: true })).toBeVisible()
     await selected(page).getByRole('button', { name: 'Release Hold' }).click()
     await expect(selected(page).getByText('No active resource hold shown.', { exact: true })).toBeVisible()
   } finally {
@@ -545,6 +546,7 @@ test('T08 hospital hold renewal updates expiry and unheld handover records UNREC
     await clickForResponse(hospital, requestCard(hospital, id).getByRole('button', { name: 'Accept Request' }), 'POST', `/incidents/requests/${request.id}/accept`, 200)
     const receiving = hospital.getByRole('region', { name: 'Receiving details' })
     await expect(receiving.getByText('Active resource hold', { exact: true })).toBeVisible()
+    await expect(selected(page).getByText('Active resource hold', { exact: true })).toBeVisible()
 
     const holdId = (await snapshot(page, id)).active_hold.id as string
     await receiving.getByRole('button', { name: 'Renew Hold' }).click()
@@ -556,9 +558,11 @@ test('T08 hospital hold renewal updates expiry and unheld handover records UNREC
 
     await clickForResponse(hospital, receiving.getByRole('button', { name: 'Release Hold' }), 'POST', `/holds/${renewedHold.id}/release`, 200)
     await expect(receiving.getByText('No active resource hold shown.', { exact: true })).toBeVisible()
+    await expect(selected(page).getByText('No active resource hold shown.', { exact: true })).toBeVisible()
 
     await selected(page).getByRole('button', { name: 'Confirm Arrival' }).click()
     await clickForResponse(page, page.getByRole('dialog', { name: 'Confirm Arrival' }).getByRole('button', { name: 'Record Arrival' }), 'POST', `/incidents/${id}/arrive`, 200)
+    await expect(receiving.getByText('Crew arrival recorded', { exact: true })).toBeVisible()
 
     const capacity = hospital.getByRole('region', { name: 'Resource availability' })
     const before = Number((await capacity.getByText(/Cath lab slots · \d+ free/).textContent())?.match(/\d+/)?.[0])
