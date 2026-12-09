@@ -164,9 +164,7 @@ async def seed_demo_data(
             elif hosted and verify_password(DEFAULT_LOCAL_DEMO_PASSWORD, user.password_hash):
                 user.password_hash = target_hash
                 summary["upgraded_default_users"] += 1
-                logger.info(
-                    "Replaced default local password hash for hosted account %s", login
-                )
+                logger.info("Replaced default local password hash for hosted account %s", login)
             elif should_rotate:
                 user.password_hash = target_hash
                 summary["rotated_users"] += 1
