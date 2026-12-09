@@ -46,6 +46,19 @@ describe('App', () => {
     expect(await screen.findByRole('button', { name: 'Sign In' })).toBeInTheDocument()
   })
 
+  it('hides local fixed-password shortcuts when hosted WebSocket polling mode is active', async () => {
+    vi.stubEnv('VITE_DISABLE_WEBSOCKET', 'true')
+    try {
+      renderApp()
+
+      expect(await screen.findByRole('button', { name: 'Sign In' })).toBeInTheDocument()
+      expect(screen.queryByText('demo123')).not.toBeInTheDocument()
+      expect(screen.getByText(/private credentials initialized for this environment/i)).toBeInTheDocument()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('shows demo mode before the server responds', () => {
     vi.mocked(api.getMe).mockImplementation(() => new Promise(() => {}))
     renderApp()

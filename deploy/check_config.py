@@ -29,6 +29,8 @@ assert render["autoDeployTrigger"] == "off"
 assert render["healthCheckPath"] == "/health"
 assert render_env["PYTHON_VERSION"].startswith("3.12.")
 assert render_env["DEMO_MODE"] == "true"
+assert render_env["APP_ENV"] in ("staging", "production")
+assert "DEMO_USER_PASSWORD" not in render_env and "DEMO_USER_PASSWORDS" not in render_env
 assert render.get("rootDir", ".") == "."
 assert "--workers 1" in render["startCommand"]
 assert "redis" not in compose["backend"]["depends_on"]
@@ -46,6 +48,7 @@ assert vercel["build"]["env"] == {
     "VITE_DEMO_MODE": "true",
     "VITE_DISABLE_WEBSOCKET": "true",
 }
+assert not any("demo123" in str(value).lower() for value in vercel["build"]["env"].values())
 api_route = next(
     route
     for route in vercel["routes"]

@@ -12,7 +12,7 @@ Use the [deployment guide](../docs/05-operations/DEPLOYMENT_GUIDE.md) for comman
 ## Approved hosting rollout
 
 - [ ] Supabase target verified as the dedicated Mumbai synthetic project, with Data API disabled and TLS Session pooler on port 5432.
-- [ ] Operator applied and verified Alembic using the separate synchronous pooler URL and seeded the designated demo database.
+- [ ] Operator applied and verified Alembic using the separate synchronous pooler URL and seeded the designated demo database using private `DEMO_USER_PASSWORD` / `DEMO_USER_PASSWORDS` (not the local default password).
 - [ ] Render Free service uses Singapore, Python 3.12, repository root, one worker, `/health`, and fixture routing.
 - [ ] Render environment contains the runtime database URL, a generated signing key, and the exact allowed Vercel HTTPS origin.
 - [ ] Vercel uses `apps/web`, Vite, `npm ci`, `npm run build`, and `dist`. `PRANAROUTE_RENDER_ORIGIN` uses the verified Render HTTPS origin.
