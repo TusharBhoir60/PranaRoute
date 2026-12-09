@@ -1,101 +1,60 @@
-# PranaRoute — Local deployment runbook
+# PranaRoute deployment guide
 
-**Version:** 1.0 | **Date:** 2026-12-07 | **Status:** Proposed operations/repository documentation; application not verified.
+PranaRoute is an isolated synthetic demonstration. Complete the local P0 acceptance criteria and independent review before requesting release approval. Hosted setup remains gated by owner approval. [P0 acceptance criteria](../04-quality/ACCEPTANCE_CRITERIA.md)
 
-**Authority:** [ENVIRONMENT_SETUP](../03-development/ENVIRONMENT_SETUP.md), [TECH_STACK](../02-design/TECH_STACK.md), [ACCEPTANCE_CRITERIA](../04-quality/ACCEPTANCE_CRITERIA.md), [SECURITY](../../SECURITY.md). Commands assume the proposed scaffold, not existing executable files. Local synthetic demo is the only P0 deployment target.
+## Local Docker Compose
 
-## 1. Preconditions and operator ownership
-
-Confirm DEV-001 event permission; reviewed dependency pins, fixture version, finite hold cap and auth scheme; actual repository revision and build owner; isolated demo DB; available laptop resources; no real data or provider credentials. A/D operator slots review migrations, auth and release evidence. No public endpoint, cloud account or partner service is required. Use a single same-origin web/API proxy; keep PostgreSQL internal, bind local web/API ports to loopback. Redis optional; default P0 must operate without it.
-
-| Service | Proposed configuration | Readiness criterion |
-|---|---|---|
-| db | PostgreSQL 16 proposed, internal 5432, named volume | Accepts DB connection, intended schema migration head |
-| backend | FastAPI, localhost:8000 | `/health/live` responds; `/health/ready` verifies DB/migrations (proposed endpoints) |
-| web | React/Vite, localhost:5173 | Correct app build, demo banner, scoped sign-in and API proxy |
-| redis | optional internal 6379 | If enabled, transport available or degraded-to-polling explicitly |
-
-Exact image versions, service names, ports and endpoints must be verified in MS01. No hosted deployment URLs assumed.
-
-## 2. Fresh installation sequence
-
-From the authorized repository root, only after the relevant scaffold and migration files exist:
+Run from the repository root with Docker Compose v2. For a fresh setup only, copy `.env.example` to `.env`. Default ports are bound to loopback. The backend image includes the checked-in `data/` fixtures.
 
 ```sh
- git --version
- docker version
- docker compose version
- python --version
- node --version
- npm --version
-```
-
-Inspect `.env.example`, Compose configuration, actual pinned lockfiles and host OS. Create `.env` without overwriting an existing local configuration. On POSIX, for a fresh setup only:
-
-```sh
-cp .env.example .env
-# Edit placeholders and generate local secrets before startup.
 docker compose config --quiet
-docker compose up -d db
-docker compose ps
-```
-
-Verify APP_ENV=demo, DEMO_MODE=true, fixture routing, correct isolated DATABASE_URL, positive request TTL 60s, hold minimum 1200s, ETA buffer 600s and reviewed finite maximum hold duration; exact policy/ruleset versions; no real integrations enabled. Never use a placeholder signing secret, expose DB credentials to frontend or commit `.env`. Check database health with the reviewed Compose healthcheck. Do not print configuration containing secrets.
-
-```sh
+docker compose up -d --wait db
 docker compose build backend web
-docker compose run --rm backend alembic upgrade head
-docker compose run --rm backend python -m app.cli.seed --scenario baseline
-docker compose up -d backend web
-docker compose ps
+docker compose run --rm backend python -m alembic upgrade head
+docker compose run --rm backend python -m app.cli.seed
+docker compose up -d --wait backend web
+curl --fail --silent http://localhost:8000/health
 ```
 
-Run migrations once through the designated owner; verify target, current migration state and backups as needed. `app.cli.seed` is the proposed CLI, to be implemented and verified by DEV-005. It must refuse non-demo databases, validate provenance and seed idempotently. Do not auto-reset on every restart. If schema or seed contract differs, follow the reviewed implementation and update this guide, not an invented workaround.
+Open `http://localhost:5173`. Vite proxies HTTP and WebSocket requests to FastAPI. PostgreSQL listens on `localhost:5433` for host tools. To run this stack alongside another copy, choose new `PRANAROUTE_DB_PORT`, `PRANAROUTE_API_PORT`, and `PRANAROUTE_WEB_PORT` values and use a separate Compose project name. Redis is optional. When exercising the Redis service, enable the `optional` profile and set `REDIS_URL=redis://redis:6379/0`.
 
-## 3. Startup verification and readiness gate
+Migrate once before starting the application. The seed uses the checked-in synthetic fixture and fills missing rows and facility assignments. Re-running it preserves existing capacity counts and observations. To reproduce an initial scenario, use a fresh isolated database. `docker compose down` retains the database volume.
 
-| Check | Required evidence | Failure action |
-|---|---|---|
-| Environment | actual Git SHA, versions, fixture/policy/rule config | stop on unresolved configuration |
-| Migration | reviewed Alembic head and clean application startup | inspect sanitized logs, review migration |
-| Database | real PostgreSQL readiness; persistent data after refresh | no new hold if DB down |
-| UI/API | browser shows synthetic demo banner, actual proxy health | resolve origin/build mismatch |
-| Auth | individual crew, dispatch and hospital sign-in; cross-facility denied | stop demo if object isolation fails |
-| State | deterministic baseline fixture, no accidental old active requests | controlled reset only on isolated target |
-| Recovery | poll/snapshot works with optional Redis/WS absent | no live confirmation if stale |
+## Verification
 
-Use actual health paths after implemented. Example local smoke requests (proposed):
+Use a dedicated disposable local PostgreSQL database for Pytest. The test harness resets its schema. Use a different fresh seeded database for the browser suite. The CI Browser Acceptance job applies Alembic, seeds its own PostgreSQL service, starts the real FastAPI app with Redis unset, and runs Chromium against the frontend. On failure it uploads the Playwright report, trace and screenshot outputs, and API logs from the ephemeral runner.
 
 ```sh
-curl --fail http://localhost:8000/health/live
-curl --fail http://localhost:8000/health/ready
+python deploy/check_config.py
 ```
 
-HTTP 200 on a health endpoint is not evidence of authorized workflow, resource integrity or release acceptance. Complete T01–T09, T10a, T11a, T12, T13a, T14 plus required NFR checks before P0 approval. Use [DEMO_GUIDE](DEMO_GUIDE.md) for rehearsal. Test commands are in [ENVIRONMENT_SETUP](../03-development/ENVIRONMENT_SETUP.md); isolate disposable test database from demo records.
+Run this check from the repository root in the backend environment. It checks provider configuration, the SPA routes, and the hold policy. Health checks only report service startup. Use the full P0 evidence for workflow and integrity claims.
 
-## 4. Restart, migration and shutdown
+## Hosted setup after release approval
 
-Before change: record revision, migration state, sanitized configuration version and fixture manifest; preserve a reviewed local backup if persistent data matters. Stop writes before a risky migration; follow owner-approved recovery, not an automatic downgrade. Build and migrate the new revision once, then repeat readiness checks and affected acceptance tests. If migration cannot be safely reversed, recover a verified backup into a separate isolated database under approval; never restore over unknown live data.
+### Supabase PostgreSQL in Mumbai
 
-```sh
-docker compose ps
-docker compose logs --tail=100 backend
-# Review and redact sensitive output before sharing.
-docker compose down
+Use the existing dedicated synthetic project and its **Session pooler** connection on port `5432`. Copy the username and host from the project Connect dialog, and URL-encode the password. Use TLS with the appropriate parameter for each driver. Disable the Supabase Data API for the dedicated demo project so application tables remain behind FastAPI authorization. [Supabase connection modes](https://supabase.com/docs/guides/database/connecting-to-postgres) · [Supabase Data API controls](https://supabase.com/docs/guides/api/securing-your-api)
+
+```dotenv
+DATABASE_URL=postgresql+asyncpg://USER:PASSWORD@HOST:5432/postgres?ssl=require
+ALEMBIC_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:5432/postgres?sslmode=require
 ```
 
-`down` retains named volumes; do not use `down -v`, drop DB, destructive reset or prune blindly. Restart via reviewed Compose commands. On reconnect fetch authoritative snapshots and check expiry. Cache or stale event delivery is not confirmation. If database failure occurs during accept, treat outcome as unknown until refreshed; retry the identical key only if authorized and valid. If DB unavailable, block new confirmations and show manual coordination. Never switch allocator to Redis.
+Set the runtime connection as a Render secret. Supply the synchronous URL in the authorized release operator's environment for migrations. After confirming the project and target database, run `python -m alembic upgrade head` and `python -m alembic current` from `backend/`. Run `python -m app.cli.seed` once against the designated synthetic database with the runtime URL and `DEMO_MODE=true`. Hosted databases are outside the Pytest and Playwright environments.
 
-## 5. Optional staging (after P0 passes)
+### Render Free in Singapore
 
-Local demo remains primary. Staging requires explicit organizer/team permission, reviewed secret management, TLS, secure cookie/CSRF/Origin settings, private database access, resource limits, backup/restore verification and documented network/hosting costs. Apply migration through one controlled job. Disable public self-registration and real adapters; restrict access to authorized demo participants. Verify map/data licensing if used. No real patient information even on staging. Perform P0 regression and auth/scope checks on the actual deployment; record the URL only after verified access. Do not present staging as production or a clinical pilot.
+Use `deploy/render.yaml` for the existing web service. Set the service root to the repository root, and keep Python 3.12, `/health`, and one Uvicorn worker. The build installs `backend/requirements.txt`. The start command enters `backend/`, so `data/` remains at the repository root for fixtures. Run migrations from the operator environment before starting the release. Render's pre-deploy command is a paid instance option. [Render Blueprint reference](https://render.com/docs/blueprint-spec) · [Render Python version](https://render.com/docs/python-version)
 
-## 6. Release and evidence record
+Set `DATABASE_URL`, a generated `SECRET_KEY`, and `ALLOWED_ORIGINS` using the verified Vercel HTTPS origin. Redis can remain unset. `APP_ENV=staging` enables Secure cookies and `DEMO_MODE=true` keeps the demonstration labeled synthetic. Verify Auto-Deploy is Off in the existing service's dashboard. The Blueprint also disables automatic deploys.
 
-Use MS05 and MS07 release decisions in acceptance criteria; P1 features require relevant optional checks and P0 regression. At hour 16 freeze features. Record actual SHA, tool/image versions, config/fixture hashes (not secrets), startup commands and exit codes, migration head, sanitized health output, tests including failures/unrun, scoped role checks, known limitations, reviewer, and local backup walkthrough. If blocked, label incomplete and retain safe demo subset. A recording is a backup, not proof of live operation. See [TROUBLESHOOTING](TROUBLESHOOTING.md) and [SECURITY](../../SECURITY.md).
+### Vercel Hobby
 
-## Revision history
+Use root directory `apps/web`, framework Vite, `npm ci`, `npm run build`, and output `dist`. Set `PRANAROUTE_RENDER_ORIGIN` in project settings to the verified Render HTTPS origin without a trailing slash. `apps/web/vercel.json` binds that setting to the HTTP API proxy and rewrites role deep links to the SPA. Vite flags are defined in that config and listed in `deploy/.env.example.frontend`. Keep signing secrets, database credentials, and private keys in backend or operator settings. [Vercel project configuration](https://vercel.com/docs/project-configuration/vercel-json#in-route-destinations)
 
-| Version | Date | Change |
-|---|---|---|
-| 1.0 | 2026-12-07 | Initial Batch 07 documentation; no runtime evidence claimed |
+The browser uses same-origin HttpOnly session cookies and a CSRF header for writes. HTTP snapshots and polling supply hosted incident updates. Local Vite and Compose use real WebSocket subscriptions as well as polling. Git-triggered deployments are disabled in `vercel.json`. [Vercel Git configuration](https://vercel.com/docs/project-configuration/git-configuration#turning-off-all-automatic-deployments)
+
+### Hosted smoke and rollback
+
+After approval and manual deployment, record verified URLs and build SHAs. Check the demo banner, direct dashboard links, sign-in, refresh, sign-out, Secure/HttpOnly session attributes, blocked requests from unapproved origins, rejected writes without CSRF, facility scoping, and polling recovery. Repeat the designated multi-role rehearsal with synthetic data. On failure preserve evidence and use the provider's reviewed previous application revision or a revert PR. Evaluate migration rollback separately with the designated owner. [Deployment checklist](../../deploy/DEPLOYMENT_CHECKLIST.md)

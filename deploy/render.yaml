@@ -1,49 +1,41 @@
-# Render Blueprint for PranaRoute API
-# Deploy with: render blueprint apply
-# NOTE: This version uses an EXTERNAL Supabase PostgreSQL database.
-# Set DATABASE_URL to the Supabase connection pooler URL (port 6543).
-
+# Repository root is the service root so backend/ and data/ are available.
+# The release operator applies Alembic migrations before a manual deploy.
 services:
   - type: web
     name: pranaroute-api
     runtime: python
+    region: singapore
     plan: free
-    buildCommand: |
-      pip install -r requirements.txt
-      alembic upgrade head
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    autoDeployTrigger: 'off'
+    buildCommand: python -m pip install -r backend/requirements.txt
+    startCommand: cd backend && exec uvicorn app.main:app --host 0.0.0.0 --port "$PORT" --workers 1
     healthCheckPath: /health
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.16
       - key: APP_ENV
-        value: production
+        value: staging
+      - key: APP_DEBUG
+        value: 'false'
       - key: DEMO_MODE
-        value: "true"
+        value: 'true'
       - key: DATABASE_URL
-        sync: false  # Set manually in Render dashboard to Supabase pooler URL
-        description: "PostgreSQL connection URL (Supabase pooler: postgresql+asyncpg://postgres.xxx:password@aws-0-region.pooler.supabase.com:6543/postgres?pgbouncer=true)"
+        sync: false
       - key: SECRET_KEY
         generateValue: true
+      - key: ALLOWED_ORIGINS
+        sync: false
       - key: SESSION_COOKIE_NAME
         value: pranaroute_session
       - key: SESSION_MAX_AGE_SECONDS
-        value: "28800"
-      - key: SESSION_COOKIE_SECURE
-        value: "true"
-      - key: SESSION_COOKIE_SAMESITE
-        value: "lax"
-      - key: ALLOWED_ORIGINS
-        value: "https://pranaroute.vercel.app"
+        value: '1800'
+      - key: ROUTING_PROVIDER
+        value: fixture
       - key: REQUEST_TIMEOUT_SECONDS
-        value: "60"
+        value: '60'
       - key: HOLD_INITIAL_MIN_SECONDS
-        value: "1200"
+        value: '1200'
       - key: HOLD_ETA_BUFFER_SECONDS
-        value: "600"
+        value: '600'
       - key: HOLD_MAX_SECONDS
-        value: "3600"
-      - key: REDIS_URL
-        value: ""  # Optional: for caching/pubsub only
-    autoDeploy: true
-
-# No managed database - using external Supabase PostgreSQL
-# databases: []
+        value: '3600'
