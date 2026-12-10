@@ -1,11 +1,13 @@
 """Ephemeral isolated public demo workspaces, rate limiting, and cleanup."""
 
+import ipaddress
 import logging
 import re
 import secrets
 import time
 from collections import deque
 from datetime import timedelta
+from uuid import UUID
 
 from fastapi import Request
 from sqlalchemy import delete, func, select, update
@@ -46,6 +48,9 @@ logger = logging.getLogger(__name__)
 _JOIN_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 _JOIN_CODE_LENGTH = 12
 NON_LOGINABLE_PASSWORD_HASH = "!"
+# Transaction-scoped advisory lock key pair serializing new public workspace creation.
+_WORKSPACE_CREATE_LOCK_CLASS = 0x5052414E
+_WORKSPACE_CREATE_LOCK_ID = 0x44454D4F
 
 
 class SlidingWindowRateLimiter:
@@ -55,11 +60,9 @@ class SlidingWindowRateLimiter:
         self._max_keys = max_keys
         self._buckets: dict[tuple[str, str], deque[float]] = {}
 
-    def consume(
-        self, bucket: str, key: str, limit: int, window_seconds: int, *, now: float | None = None
-    ) -> int | None:
-        """Record an attempt or return Retry-After seconds if rate limit exceeded."""
-        current = time.monotonic() if now is None else now
+    def _prepare_bucket(
+        self, bucket: str, key: str, window_seconds: int, current: float
+    ) -> deque[float]:
         cutoff = current - window_seconds
         bucket_key = (bucket, key)
         events = self._buckets.get(bucket_key)
@@ -71,12 +74,36 @@ class SlidingWindowRateLimiter:
 
         while events and events[0] <= cutoff:
             events.popleft()
+        return events
 
-        if len(events) >= limit:
-            retry_after = max(1, int(events[0] + window_seconds - current) + 1)
-            return retry_after
+    def consume(
+        self, bucket: str, key: str, limit: int, window_seconds: int, *, now: float | None = None
+    ) -> int | None:
+        """Record an attempt or return Retry-After seconds if rate limit exceeded."""
+        return self.consume_many(((bucket, key, limit, window_seconds),), now=now)
 
-        events.append(current)
+    def consume_many(
+        self,
+        checks: tuple[tuple[str, str, int, int], ...],
+        *,
+        now: float | None = None,
+    ) -> int | None:
+        """Atomically check multiple limits before recording so rejected calls never starve peers."""
+        current = time.monotonic() if now is None else now
+        resolved: list[deque[float]] = []
+        max_retry: int | None = None
+        for bucket, key, limit, window_seconds in checks:
+            events = self._prepare_bucket(bucket, key, window_seconds, current)
+            resolved.append(events)
+            if len(events) >= limit:
+                retry_after = max(1, int(events[0] + window_seconds - current) + 1)
+                max_retry = retry_after if max_retry is None else max(max_retry, retry_after)
+
+        if max_retry is not None:
+            return max_retry
+
+        for events in resolved:
+            events.append(current)
         return None
 
     def _evict_oldest(self, cutoff: float) -> None:
@@ -94,13 +121,80 @@ class SlidingWindowRateLimiter:
 public_demo_rate_limiter = SlidingWindowRateLimiter()
 
 
+def _parse_ip(raw: str | None) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    if not raw:
+        return None
+    cleaned = raw.strip().strip("[]")
+    if not cleaned:
+        return None
+    try:
+        parsed = ipaddress.ip_address(cleaned)
+    except ValueError:
+        return None
+    if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is not None:
+        return parsed.ipv4_mapped
+    return parsed
+
+
+def _is_trusted_proxy(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...],
+) -> bool:
+    return any(ip in net for net in networks if ip.version == net.version)
+
+
 def client_rate_limit_key(request: Request) -> str:
-    """Derive bounded client identifier from forwarded IP or socket host."""
+    """Resolve client IP safely from the socket peer and trusted proxy hops right-to-left."""
+    peer = _parse_ip(request.client.host if request.client else None)
+    if peer is None:
+        return "unknown"
+
+    if not settings.trust_proxy_headers:
+        return str(peer)[:64]
+
+    trusted_nets = settings.trusted_proxy_networks
+    if not trusted_nets or not _is_trusted_proxy(peer, trusted_nets):
+        return str(peer)[:64]
+
     forwarded = request.headers.get("x-forwarded-for", "")
-    candidate = forwarded.split(",")[0].strip() if forwarded else ""
-    if not candidate and request.client:
-        candidate = request.client.host
-    return (candidate or "unknown")[:64]
+    if not forwarded.strip():
+        return str(peer)[:64]
+
+    candidate: ipaddress.IPv4Address | ipaddress.IPv6Address = peer
+    for part in reversed(forwarded.split(",")):
+        hop = _parse_ip(part)
+        if hop is None:
+            return str(candidate)[:64]
+        if _is_trusted_proxy(hop, trusted_nets):
+            candidate = hop
+            continue
+        return str(hop)[:64]
+    return str(candidate)[:64]
+
+
+def enforce_public_demo_mutation_rate_limit(request: Request, user: User) -> None:
+    """Rate-limit mutating requests from ephemeral public demo sessions per workspace and client."""
+    if not user.is_public_demo or not user.workspace_id:
+        return
+    window = settings.public_demo_mutation_window_seconds
+    ws_id = str(user.workspace_id)
+    client_key = f"{ws_id}:{client_rate_limit_key(request)}"
+    client_retry = public_demo_rate_limiter.consume_many(
+        (
+            ("mutation_client", client_key, settings.public_demo_mutation_rate_limit, window),
+            (
+                "mutation_ws",
+                ws_id,
+                settings.public_demo_workspace_mutation_rate_limit,
+                window,
+            ),
+        )
+    )
+    if client_retry is not None:
+        raise RateLimitedError(
+            "Public demo mutation rate limit exceeded; please slow down",
+            retry_after=client_retry,
+        )
 
 
 def generate_workspace_join_code() -> str:
@@ -117,18 +211,8 @@ def normalize_join_code(raw_code: str) -> str:
     return f"{cleaned[:4]}-{cleaned[4:8]}-{cleaned[8:]}"
 
 
-async def cleanup_expired_demo_workspaces(session: AsyncSession, *, limit: int = 20) -> int:
-    """Safely purge expired or deactivated public demo workspaces without touching private rows."""
-    server_time = await get_server_time_utc(session)
-    workspace_ids = list(
-        await session.scalars(
-            select(DemoWorkspace.id)
-            .where((DemoWorkspace.expires_at <= server_time) | (DemoWorkspace.active.is_(False)))
-            .order_by(DemoWorkspace.expires_at)
-            .limit(limit)
-            .with_for_update(skip_locked=True)
-        )
-    )
+async def _delete_workspaces_bottom_up(session: AsyncSession, workspace_ids: list[UUID]) -> int:
+    """Delete targeted public demo workspaces bottom-up without affecting private rows."""
     if not workspace_ids:
         return 0
 
@@ -159,6 +243,74 @@ async def cleanup_expired_demo_workspaces(session: AsyncSession, *, limit: int =
     await session.execute(delete(DemoWorkspace).where(DemoWorkspace.id.in_(workspace_ids)))
     await session.flush()
     return len(workspace_ids)
+
+
+async def cleanup_expired_demo_workspaces(session: AsyncSession, *, limit: int = 20) -> int:
+    """Safely purge expired or deactivated public demo workspaces without touching private rows."""
+    server_time = await get_server_time_utc(session)
+    workspace_ids = list(
+        await session.scalars(
+            select(DemoWorkspace.id)
+            .where((DemoWorkspace.expires_at <= server_time) | (DemoWorkspace.active.is_(False)))
+            .order_by(DemoWorkspace.expires_at)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+    )
+    return await _delete_workspaces_bottom_up(session, workspace_ids)
+
+
+async def count_public_demo_records(session: AsyncSession) -> dict[str, int]:
+    """Count remaining public demo workspace records across isolated tenant tables."""
+    workspaces = (await session.scalar(select(func.count()).select_from(DemoWorkspace))) or 0
+    users = (
+        await session.scalar(
+            select(func.count())
+            .select_from(User)
+            .where((User.is_public_demo.is_(True)) | (User.workspace_id.is_not(None)))
+        )
+    ) or 0
+    crews = (
+        await session.scalar(
+            select(func.count()).select_from(Crew).where(Crew.workspace_id.is_not(None))
+        )
+    ) or 0
+    facilities = (
+        await session.scalar(
+            select(func.count()).select_from(Facility).where(Facility.workspace_id.is_not(None))
+        )
+    ) or 0
+    incidents = (
+        await session.scalar(
+            select(func.count()).select_from(Incident).where(Incident.workspace_id.is_not(None))
+        )
+    ) or 0
+    return {
+        "workspaces": int(workspaces),
+        "users": int(users),
+        "crews": int(crews),
+        "facilities": int(facilities),
+        "incidents": int(incidents),
+        "total": int(workspaces + users + crews + facilities + incidents),
+    }
+
+
+async def purge_all_public_demo_workspaces(session: AsyncSession) -> int:
+    """Purge all active and expired public demo workspaces before schema downgrade or rollback."""
+    purged = 0
+    while True:
+        workspace_ids = list(
+            await session.scalars(
+                select(DemoWorkspace.id)
+                .order_by(DemoWorkspace.expires_at)
+                .limit(50)
+                .with_for_update()
+            )
+        )
+        if not workspace_ids:
+            break
+        purged += await _delete_workspaces_bottom_up(session, workspace_ids)
+    return purged
 
 
 class DemoWorkspaceService:
@@ -229,9 +381,16 @@ class DemoWorkspaceService:
         elif data.crew_label is not None:
             raise InvalidInputError("Crew unit selection applies only to the Crew role")
 
-        server_time = await get_server_time_utc(self.session)
-
         if data.workspace_code is None:
+            # Serialize concurrent workspace creations in PostgreSQL so max-active cap holds strictly.
+            await self.session.execute(
+                select(
+                    func.pg_advisory_xact_lock(
+                        _WORKSPACE_CREATE_LOCK_CLASS, _WORKSPACE_CREATE_LOCK_ID
+                    )
+                )
+            )
+            server_time = await get_server_time_utc(self.session)
             total_count = (
                 await self.session.scalar(select(func.count()).select_from(DemoWorkspace))
             ) or 0
@@ -259,6 +418,7 @@ class DemoWorkspaceService:
                 self.session, facilities, workspace_id=workspace.id
             )
         else:
+            server_time = await get_server_time_utc(self.session)
             normalized_code = normalize_join_code(data.workspace_code)
             workspace = await self.session.scalar(
                 select(DemoWorkspace)

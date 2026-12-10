@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.v1.guards import (
+    get_current_mutation_user,
     get_current_user,
     require_csrf_protection,
     require_object_permission,
@@ -149,7 +150,7 @@ async def submit_readiness(
     request: Request,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_mutation_user),
     _csrf: None = Depends(require_csrf_protection),
 ):
     """Submit readiness report (hospital staff)."""

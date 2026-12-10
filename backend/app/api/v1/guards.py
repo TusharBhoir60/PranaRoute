@@ -13,6 +13,7 @@ from app.core.database import get_db
 from app.core.errors import ForbiddenError
 from app.models.user import DemoWorkspace, User, UserRole
 from app.services.auth import AuthService
+from app.services.workspace import enforce_public_demo_mutation_rate_limit
 
 
 async def validate_session_user(
@@ -54,6 +55,16 @@ async def get_current_user(
     """Get current authenticated active user (enforcing workspace isolation & expiry)."""
     user_id, payload = get_current_auth_context(request)
     return await validate_session_user(db, user_id, payload)
+
+
+async def get_current_mutation_user(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    """Validate active user and enforce public demo mutation budgets before writes."""
+    user = await get_current_user(request, db)
+    enforce_public_demo_mutation_rate_limit(request, user)
+    return user
 
 
 async def require_object_permission(

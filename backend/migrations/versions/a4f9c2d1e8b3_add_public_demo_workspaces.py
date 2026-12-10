@@ -141,6 +141,27 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    bind = op.get_bind()
+    remaining = bind.execute(
+        sa.text(
+            """
+            SELECT (
+                (SELECT count(*) FROM demo_workspaces)
+                + (SELECT count(*) FROM users WHERE is_public_demo IS TRUE OR workspace_id IS NOT NULL)
+                + (SELECT count(*) FROM crews WHERE workspace_id IS NOT NULL)
+                + (SELECT count(*) FROM facilities WHERE workspace_id IS NOT NULL)
+                + (SELECT count(*) FROM incidents WHERE workspace_id IS NOT NULL)
+            )
+            """
+        )
+    ).scalar_one()
+    if remaining:
+        raise RuntimeError(
+            "Unsafe downgrade aborted: public demo workspace records exist. "
+            "Purge all public demo workspaces cleanly (`python -m app.cli.purge_public_workspaces --all --confirm`) "
+            "before downgrading this migration."
+        )
+
     op.drop_constraint("ck_users_public_demo_workspace_pair", "users", type_="check")
     op.drop_constraint("ck_users_public_demo_never_admin", "users", type_="check")
     op.drop_constraint("fk_users_workspace_id", "users", type_="foreignkey")

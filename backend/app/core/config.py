@@ -9,11 +9,12 @@ assumptions from docs/02-design/ALGORITHM_DESIGN.md. They are not calibrated
 and must not be presented as clinical effectiveness.
 """
 
+import ipaddress
 import json
 import math
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -99,9 +100,12 @@ class Settings(BaseSettings):
     )
 
     # Public self-service demo sessions and workspace isolation
-    public_demo_auth_enabled: bool = Field(
-        default=True,
-        description="Allow unauthenticated visitors to launch temporary isolated demo workspaces",
+    public_demo_auth_enabled: bool | None = Field(
+        default=None,
+        description=(
+            "Allow unauthenticated visitors to launch temporary isolated demo workspaces "
+            "(defaults to False in staging/production unless explicitly enabled)"
+        ),
     )
     public_demo_workspace_ttl_seconds: int = Field(
         default=7200,
@@ -127,6 +131,12 @@ class Settings(BaseSettings):
         le=100,
         description="Maximum participant sessions allowed in one public demo workspace",
     )
+    public_demo_max_incidents_per_workspace: int = Field(
+        default=25,
+        ge=1,
+        le=500,
+        description="Maximum synthetic incidents allowed per public demo workspace",
+    )
     public_demo_create_rate_limit: int = Field(
         default=10,
         ge=1,
@@ -144,6 +154,33 @@ class Settings(BaseSettings):
         ge=10,
         le=3600,
         description="Sliding rate-limit window for public demo auth requests",
+    )
+    public_demo_mutation_rate_limit: int = Field(
+        default=60,
+        ge=1,
+        le=1000,
+        description="Maximum public demo state mutations per client per workspace window",
+    )
+    public_demo_workspace_mutation_rate_limit: int = Field(
+        default=120,
+        ge=1,
+        le=2000,
+        description="Maximum total public demo state mutations per workspace per window",
+    )
+    public_demo_mutation_window_seconds: int = Field(
+        default=60,
+        ge=5,
+        le=3600,
+        description="Sliding rate-limit window in seconds for public demo mutations",
+    )
+    trust_proxy_headers: bool = Field(
+        default=False,
+        description="Whether forwarded client IP headers from trusted proxies may be evaluated",
+    )
+    trusted_proxy_cidrs_raw: str = Field(
+        default="127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,::1/128",
+        validation_alias=AliasChoices("trusted_proxy_cidrs"),
+        description="Comma-separated CIDR blocks of trusted upstream reverse proxies",
     )
 
     # Policy and ruleset versions
@@ -182,13 +219,58 @@ class Settings(BaseSettings):
     )
 
     @field_validator(
-        "demo_mode", "demo_user_rotate_passwords", "public_demo_auth_enabled", mode="before"
+        "demo_mode", "demo_user_rotate_passwords", "trust_proxy_headers", mode="before"
     )
     @classmethod
     def parse_demo_mode(cls, v):
         if isinstance(v, str):
             return v.lower() in ("true", "1", "yes", "on")
         return bool(v)
+
+    @field_validator("public_demo_auth_enabled", mode="before")
+    @classmethod
+    def parse_public_demo_auth_enabled(cls, v):
+        if v is None:
+            return None
+        if isinstance(v, str):
+            stripped = v.strip().lower()
+            if not stripped:
+                return None
+            return stripped in ("true", "1", "yes", "on")
+        return bool(v)
+
+    @field_validator("trusted_proxy_cidrs_raw", mode="after")
+    @classmethod
+    def validate_trusted_proxy_cidrs(cls, v: str) -> str:
+        for entry in v.split(","):
+            trimmed = entry.strip()
+            if not trimmed:
+                continue
+            try:
+                network = ipaddress.ip_network(trimmed, strict=False)
+            except ValueError as exc:
+                raise ValueError(f"Invalid CIDR in TRUSTED_PROXY_CIDRS: {trimmed!r}") from exc
+            if network.prefixlen == 0:
+                raise ValueError("TRUSTED_PROXY_CIDRS cannot allow wildcard /0 ranges")
+        return v
+
+    @model_validator(mode="after")
+    def resolve_environment_defaults(self):
+        if self.public_demo_auth_enabled is None:
+            self.public_demo_auth_enabled = not self.is_hosted_env
+        return self
+
+    @property
+    def trusted_proxy_networks(
+        self,
+    ) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        """Parse configured trusted proxy CIDRs into validated network objects."""
+        nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for entry in self.trusted_proxy_cidrs_raw.split(","):
+            trimmed = entry.strip()
+            if trimmed:
+                nets.append(ipaddress.ip_network(trimmed, strict=False))
+        return tuple(nets)
 
     @property
     def demo_user_passwords(self) -> dict[str, str]:
