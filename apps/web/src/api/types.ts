@@ -2,6 +2,8 @@ export type UUID = string
 
 export type UserRole = 'CREW' | 'DISPATCH' | 'HOSPITAL' | 'ADMIN'
 
+export type PublicDemoRole = 'CREW' | 'DISPATCH' | 'HOSPITAL'
+
 export interface User {
   id: UUID
   login: string
@@ -9,8 +11,32 @@ export interface User {
   facility_id: UUID | null
   crew_id?: UUID | null
   crew_label?: string | null
+  is_public_demo?: boolean
+  workspace_id?: UUID | null
+  workspace_code?: string | null
+  workspace_expires_at?: string | null
   active: boolean
   created_at: string
+}
+
+export interface DemoFacilityOption {
+  fixture_key: string
+  display_name: string
+}
+
+export interface DemoOptionsResponse {
+  enabled: boolean
+  roles: PublicDemoRole[]
+  facilities: DemoFacilityOption[]
+  crews: string[]
+  workspace_ttl_seconds: number
+}
+
+export interface DemoSessionRequest {
+  role: PublicDemoRole
+  workspace_code?: string | null
+  facility_fixture_key?: string | null
+  crew_label?: string | null
 }
 
 export interface LoginRequest {

@@ -4,6 +4,7 @@ import { HeartPulse, AlertTriangle } from 'lucide-react'
 import { useAuthStore } from '@/features/auth/store'
 import { api } from '@/api/client'
 import LoadingSpinner from '@/components/LoadingSpinner'
+import PublicDemoPanel from '@/components/PublicDemoPanel'
 
 const DEMO_ACCOUNT_ROLES = [
   { login: 'crew1', role: 'Crew', description: 'Ambulance crew member' },
@@ -49,8 +50,8 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
-      <div className="w-full max-w-md">
+    <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4 py-8">
+      <div className="w-full max-w-4xl">
         {/* Logo */}
         <div className="text-center mb-8">
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-primary-600 mb-4">
@@ -64,10 +65,20 @@ export default function LoginPage() {
           </div>
         </div>
 
-        {/* Login Form */}
-        <div className="card">
-          <div className="card-body">
-            <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
+          <PublicDemoPanel />
+
+          <div>
+            {/* Private Staff & Admin Login Form */}
+            <div className="card">
+              <div className="card-header">
+                <h2 className="text-base font-semibold text-gray-900">Staff & Admin Sign In</h2>
+                <p className="text-xs text-gray-500 mt-1">
+                  Private account authentication for provisioned staff and system administrators
+                </p>
+              </div>
+              <div className="card-body">
+                <form onSubmit={handleSubmit} className="space-y-4">
               {error && (
                 <div className="p-3 rounded-lg bg-danger-50 text-danger-700 text-sm" role="alert">
                   {error}
@@ -144,16 +155,18 @@ export default function LoginPage() {
               </div>
             </div>
           </div>
-        ) : (
-          <div className="mt-6 card">
-            <div className="card-header">
-              <h3 className="text-sm font-semibold text-gray-900">Synthetic Demo Access</h3>
-              <p className="text-xs text-gray-500 mt-1">
-                Sign in with the private credentials initialized for this environment. Local setup credentials apply only to isolated local instances.
-              </p>
-            </div>
+            ) : (
+              <div className="mt-6 card">
+                <div className="card-header">
+                  <h3 className="text-sm font-semibold text-gray-900">Synthetic Demo Access</h3>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Sign in with the private credentials initialized for this environment. Local setup credentials apply only to isolated local instances.
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
-        )}
+        </div>
       </div>
     </div>
   )
