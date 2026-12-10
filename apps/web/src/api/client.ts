@@ -1,8 +1,9 @@
 import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig } from 'axios'
 import { DEMO_INCIDENTS, DEMO_HOSPITALS, DEMO_RANKED, DEMO_EXCLUDED, DEMO_USER } from '@/data/fixtures'
 import type {
-  CrewSummary, ErrorResponse, EventsListResponse, Hospital, HospitalRequestListItem, Incident, IncidentSnapshot, PreAlert, RankResponse,
-  Request, RequestAcceptRequest, RequestRejectRequest, User,
+  CrewSummary, DemoOptionsResponse, DemoSessionRequest, ErrorResponse, EventsListResponse, Hospital,
+  HospitalRequestListItem, Incident, IncidentSnapshot, PreAlert, RankResponse, Request, RequestAcceptRequest,
+  RequestRejectRequest, User,
 } from '@/api/types'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api/v1'
@@ -268,6 +269,28 @@ export class ApiClient {
   }
 
   // ===== Auth =====
+
+  async getDemoOptions(signal?: AbortSignal): Promise<DemoOptionsResponse> {
+    if (this.mode === 'preview') {
+      return {
+        enabled: true,
+        roles: ['CREW', 'DISPATCH', 'HOSPITAL'],
+        facilities: DEMO_HOSPITALS.map((h) => ({ fixture_key: h.fixture_key, display_name: h.display_name })),
+        crews: ['Ambulance 101', 'Ambulance 102'],
+        workspace_ttl_seconds: 7200,
+      }
+    }
+    const response = await this.client.get<DemoOptionsResponse>('/auth/demo/options', { signal })
+    return response.data
+  }
+
+  async startDemoSession(payload: DemoSessionRequest): Promise<{ user: User }> {
+    if (this.mode === 'preview') return { user: await this.getMe() }
+    const response = await this.client.post('/auth/demo', payload, {
+      headers: { 'X-Session-Mode': 'cookie' },
+    })
+    return response.data
+  }
 
   async login(login: string, password: string): Promise<{ user: User }> {
     if (this.mode === 'preview') return { user: await this.getMe() }

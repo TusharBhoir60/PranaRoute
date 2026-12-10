@@ -6,7 +6,9 @@ import json
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -23,6 +25,120 @@ logger = logging.getLogger(__name__)
 LOCAL_DEMO_ENVS = frozenset({"demo", "test"})
 DEFAULT_LOCAL_DEMO_PASSWORD = "demo123"
 MIN_HOSTED_PASSWORD_LENGTH = 12
+SYNTHETIC_CREW_LABELS = ("Ambulance 101", "Ambulance 102")
+
+
+@lru_cache(maxsize=1)
+def load_synthetic_facilities() -> list[dict]:
+    """Load and validate synthetic facilities fixture once."""
+    fixture_path = Path(__file__).resolve().parents[3] / "data" / "hospitals.json"
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    facilities = fixture["facilities"]
+    if not fixture.get("synthetic") or not all(row.get("simulated") for row in facilities):
+        raise ValueError("The demo seed requires synthetic facilities")
+    return facilities
+
+
+async def ensure_workspace_facilities_and_crews(
+    session: AsyncSession,
+    facilities: list[dict] | None = None,
+    *,
+    workspace_id: UUID | None = None,
+) -> tuple[dict[str, UUID], dict[str, Facility]]:
+    """Seed synthetic crews, facilities, capabilities, and capacities scoped to workspace_id."""
+    fixture_facilities = load_synthetic_facilities() if facilities is None else facilities
+    scope_crews = (
+        Crew.workspace_id.is_(None) if workspace_id is None else Crew.workspace_id == workspace_id
+    )
+    scope_facilities = (
+        Facility.workspace_id.is_(None)
+        if workspace_id is None
+        else Facility.workspace_id == workspace_id
+    )
+    crew_conflict_where = (
+        Crew.workspace_id.is_(None) if workspace_id is None else Crew.workspace_id.isnot(None)
+    )
+    crew_conflict_cols = (
+        [Crew.demo_label] if workspace_id is None else [Crew.workspace_id, Crew.demo_label]
+    )
+    facility_conflict_where = (
+        Facility.workspace_id.is_(None)
+        if workspace_id is None
+        else Facility.workspace_id.isnot(None)
+    )
+    facility_conflict_cols = (
+        [Facility.fixture_key]
+        if workspace_id is None
+        else [Facility.workspace_id, Facility.fixture_key]
+    )
+
+    crews_by_label: dict[str, UUID] = {}
+    for crew_label in SYNTHETIC_CREW_LABELS:
+        await session.execute(
+            insert(Crew)
+            .values(demo_label=crew_label, workspace_id=workspace_id)
+            .on_conflict_do_nothing(
+                index_elements=crew_conflict_cols, index_where=crew_conflict_where
+            )
+        )
+        crew_id = (
+            await session.scalars(select(Crew.id).where(Crew.demo_label == crew_label, scope_crews))
+        ).one()
+        crews_by_label[crew_label] = crew_id
+
+    facilities_by_key: dict[str, Facility] = {}
+    for row in fixture_facilities:
+        values = {
+            key: row[key]
+            for key in (
+                "fixture_key",
+                "display_name",
+                "lat",
+                "lon",
+                "stabilization_status",
+                "simulated",
+            )
+        }
+        values["workspace_id"] = workspace_id
+        await session.execute(
+            insert(Facility)
+            .values(**values)
+            .on_conflict_do_nothing(
+                index_elements=facility_conflict_cols, index_where=facility_conflict_where
+            )
+        )
+        facility = (
+            await session.scalars(
+                select(Facility).where(Facility.fixture_key == row["fixture_key"], scope_facilities)
+            )
+        ).one()
+        if not facility.simulated:
+            raise ValueError(f"Fixture key {facility.fixture_key} belongs to a non-demo facility")
+        facilities_by_key[facility.fixture_key] = facility
+
+        # Seed missing observations only. Existing counts and source times belong to the readiness writer.
+        for model, fixture_key, identity in (
+            (Capability, "capabilities", Capability.service_code),
+            (ResourceCapacity, "resource_capacities", ResourceCapacity.resource_type),
+        ):
+            records = [
+                {
+                    **record,
+                    "facility_id": facility.id,
+                    "observed_at": datetime.fromisoformat(
+                        record["observed_at"].replace("Z", "+00:00")
+                    ),
+                }
+                for record in row[fixture_key]
+            ]
+            if records:
+                await session.execute(
+                    insert(model)
+                    .values(records)
+                    .on_conflict_do_nothing(index_elements=[model.facility_id, identity])
+                )
+
+    return crews_by_label, facilities_by_key
 
 
 def _resolve_seed_passwords(
@@ -91,11 +207,7 @@ async def seed_demo_data(
     if not resolved_demo_mode:
         raise RuntimeError("Seeding requires DEMO_MODE=true")
 
-    fixture_path = Path(__file__).resolve().parents[3] / "data" / "hospitals.json"
-    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
-    facilities = fixture["facilities"]
-    if not fixture.get("synthetic") or not all(row.get("simulated") for row in facilities):
-        raise ValueError("The demo seed requires synthetic facilities")
+    facilities = load_synthetic_facilities()
 
     expected_logins = (
         "crew1",
@@ -153,6 +265,8 @@ async def seed_demo_data(
                     select(User).where(User.login == login).with_for_update()
                 )
             ).one()
+            if user.is_public_demo or user.workspace_id is not None:
+                raise ValueError(f"Demo account {login} belongs to an ephemeral public workspace")
             if user.role != role or user.facility_id not in (None, facility_id):
                 raise ValueError(f"Demo account {login} has a conflicting assignment")
             user.facility_id = facility_id
@@ -176,16 +290,13 @@ async def seed_demo_data(
                 )
             return user
 
+        crews_by_label, facilities_by_key = await ensure_workspace_facilities_and_crews(
+            active_session, facilities, workspace_id=None
+        )
+
         for number in (1, 2):
             crew_label = f"Ambulance {100 + number}"
-            await active_session.execute(
-                insert(Crew)
-                .values(demo_label=crew_label)
-                .on_conflict_do_nothing(index_elements=[Crew.demo_label])
-            )
-            crew_id = (
-                await active_session.scalars(select(Crew.id).where(Crew.demo_label == crew_label))
-            ).one()
+            crew_id = crews_by_label[crew_label]
             user = await seed_user(f"crew{number}", UserRole.CREW)
             conflicting_crew = await active_session.scalar(
                 select(CrewMember.crew_id).where(
@@ -205,54 +316,8 @@ async def seed_demo_data(
         await seed_user("admin", UserRole.ADMIN)
 
         for number, row in enumerate(facilities, 1):
-            values = {
-                key: row[key]
-                for key in (
-                    "fixture_key",
-                    "display_name",
-                    "lat",
-                    "lon",
-                    "stabilization_status",
-                    "simulated",
-                )
-            }
-            await active_session.execute(
-                insert(Facility)
-                .values(**values)
-                .on_conflict_do_nothing(index_elements=[Facility.fixture_key])
-            )
-            facility = (
-                await active_session.scalars(
-                    select(Facility).where(Facility.fixture_key == row["fixture_key"])
-                )
-            ).one()
-            if not facility.simulated:
-                raise ValueError(
-                    f"Fixture key {facility.fixture_key} belongs to a non-demo facility"
-                )
-
+            facility = facilities_by_key[row["fixture_key"]]
             await seed_user(f"hospital{number}", UserRole.HOSPITAL, facility.id)
-            # Seed missing observations only. Existing counts and source times belong to the readiness writer.
-            for model, fixture_key, identity in (
-                (Capability, "capabilities", Capability.service_code),
-                (ResourceCapacity, "resource_capacities", ResourceCapacity.resource_type),
-            ):
-                records = [
-                    {
-                        **record,
-                        "facility_id": facility.id,
-                        "observed_at": datetime.fromisoformat(
-                            record["observed_at"].replace("Z", "+00:00")
-                        ),
-                    }
-                    for record in row[fixture_key]
-                ]
-                if records:
-                    await active_session.execute(
-                        insert(model)
-                        .values(records)
-                        .on_conflict_do_nothing(index_elements=[model.facility_id, identity])
-                    )
 
         await active_session.flush()
 

@@ -58,7 +58,14 @@ SCENARIOS = [
 
 async def require_demo_admin(request: Request, db: AsyncSession = Depends(get_db)) -> None:
     user = await db.get(User, get_current_user_id(request))
-    if not user or not user.active or user.role != UserRole.ADMIN or not settings.demo_mode:
+    if (
+        not user
+        or not user.active
+        or user.is_public_demo
+        or user.workspace_id is not None
+        or user.role != UserRole.ADMIN
+        or not settings.demo_mode
+    ):
         raise ForbiddenError("Administrator access to the synthetic demo is required")
 
 
@@ -69,20 +76,30 @@ async def get_demo_evidence(
     event_counts = await db.execute(
         select(IncidentEvent.event_type, func.count())
         .join(Incident)
-        .where(Incident.simulated.is_(True))
+        .where(Incident.simulated.is_(True), Incident.workspace_id.is_(None))
         .group_by(IncidentEvent.event_type)
         .order_by(IncidentEvent.event_type)
     )
+    audit_count = (
+        await db.scalar(
+            select(func.count())
+            .select_from(Audit)
+            .outerjoin(User, User.id == Audit.actor_id)
+            .where((User.id.is_(None)) | (User.is_public_demo.is_(False)))
+        )
+    ) or 0
     return DemoEvidence(
         demo_mode=True,
         facility_count=(
             await db.scalar(
-                select(func.count()).select_from(Facility).where(Facility.simulated.is_(True))
+                select(func.count())
+                .select_from(Facility)
+                .where(Facility.simulated.is_(True), Facility.workspace_id.is_(None))
             )
         )
         or 0,
         event_counts=[EventCount(event_type=kind, count=count) for kind, count in event_counts],
-        audit_count=(await db.scalar(select(func.count()).select_from(Audit))) or 0,
+        audit_count=audit_count,
         scenarios=SCENARIOS,
     )
 

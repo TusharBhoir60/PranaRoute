@@ -2,32 +2,21 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.guards import require_csrf_protection, require_object_permission
-from app.core.auth import get_current_user_id
+from app.api.v1.guards import (
+    get_current_mutation_user,
+    require_csrf_protection,
+    require_object_permission,
+)
 from app.core.database import get_db
 from app.core.errors import ForbiddenError
 from app.models.user import User
-from app.repositories.base import BaseRepository
 from app.schemas.hold import HoldReleaseRequest, HoldRenewRequest, HoldResponse
 from app.services.coordination import CoordinationService
 
 router = APIRouter(prefix="/holds", tags=["holds"])
-
-
-async def get_current_user(
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-) -> User:
-    """Get current authenticated user."""
-    user_id = get_current_user_id(request)
-    user_repo = BaseRepository(User, db)
-    user = await user_repo.get(user_id)
-    if not user or not user.active:
-        raise HTTPException(status_code=401, detail="User not found")
-    return user
 
 
 def check_permission(user: User, permission: str) -> None:
@@ -45,7 +34,7 @@ async def renew_hold(
     request: Request,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_mutation_user),
     _csrf: None = Depends(require_csrf_protection),
 ):
     """Renew hold (hospital)."""
@@ -64,7 +53,7 @@ async def release_hold(
     request: Request,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_mutation_user),
     _csrf: None = Depends(require_csrf_protection),
 ):
     """Release hold (crew or hospital)."""

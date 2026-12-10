@@ -1,5 +1,5 @@
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { Menu, X, LogOut, User, Shield, MapPin, HeartPulse, Settings } from 'lucide-react'
+import { Menu, X, LogOut, User, Shield, MapPin, HeartPulse, Settings, Copy, Check } from 'lucide-react'
 import { useState } from 'react'
 import { useSignOut } from '@/features/auth/store'
 import { UserRole } from '@/api/types'
@@ -11,6 +11,9 @@ interface LayoutProps {
     login: string
     role: UserRole
     facility_id: string | null
+    is_public_demo?: boolean
+    workspace_code?: string | null
+    workspace_expires_at?: string | null
   }
   children: React.ReactNode
 }
@@ -37,6 +40,18 @@ export default function Layout({ user, children }: LayoutProps) {
   const location = useLocation()
   const signOut = useSignOut()
   const [signOutError, setSignOutError] = useState('')
+  const [copiedCode, setCopiedCode] = useState(false)
+
+  const handleCopyWorkspaceCode = async () => {
+    if (!user.workspace_code || !navigator.clipboard?.writeText) return
+    try {
+      await navigator.clipboard.writeText(user.workspace_code)
+      setCopiedCode(true)
+      window.setTimeout(() => setCopiedCode(false), 2000)
+    } catch {
+      setCopiedCode(false)
+    }
+  }
 
   const handleLogout = async () => {
     setSignOutError('')
@@ -110,7 +125,9 @@ export default function Layout({ user, children }: LayoutProps) {
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-gray-900 truncate">{user.login}</p>
-                <p className="text-xs text-gray-500 capitalize">{user.role.toLowerCase()}</p>
+                <p className="text-xs text-gray-500 capitalize">
+                  {user.is_public_demo ? `Public Demo · ${user.role.toLowerCase()}` : user.role.toLowerCase()}
+                </p>
               </div>
             </div>
           </div>
@@ -173,6 +190,39 @@ export default function Layout({ user, children }: LayoutProps) {
             </div>
           </div>
         </header>
+
+        {/* Shared Public Demo Workspace Bar */}
+        {user.is_public_demo && user.workspace_code && (
+          <section
+            aria-label="Public demo workspace"
+            className="bg-primary-50 border-b border-primary-200 px-3 py-2 sm:px-4 flex flex-wrap items-center justify-between gap-2 text-xs text-primary-900"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold">Isolated Public Demo Workspace</span>
+              <span className="text-primary-700">·</span>
+              <span>
+                Share code:{' '}
+                <code data-testid="workspace-code" className="font-mono font-semibold bg-white px-1.5 py-0.5 rounded border border-primary-200">
+                  {user.workspace_code}
+                </code>
+              </span>
+              {user.workspace_expires_at && (
+                <>
+                  <span className="text-primary-700">·</span>
+                  <span>Expires {new Date(user.workspace_expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                </>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyWorkspaceCode}
+              className="btn-secondary btn-sm text-xs inline-flex items-center gap-1"
+            >
+              {copiedCode ? <Check className="w-3.5 h-3.5 text-success-600" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedCode ? 'Copied' : 'Copy Code'}
+            </button>
+          </section>
+        )}
 
         {/* Stale data banner */}
         <StaleDataBanner onRefresh={() => window.location.reload()} />

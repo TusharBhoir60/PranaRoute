@@ -17,7 +17,7 @@ from .facility import (
     StaffedStatus,
 )
 from .incident import ClinicalPayload, Incident, IncidentState, RankSnapshot
-from .user import Crew, CrewMember, User, UserRole
+from .user import Crew, CrewMember, DemoWorkspace, User, UserRole
 
 __all__ = [
     "Base",
@@ -25,6 +25,7 @@ __all__ = [
     "TimestampMixin",
     "UUIDMixin",
     "VersionMixin",
+    "DemoWorkspace",
     "User",
     "UserRole",
     "Crew",

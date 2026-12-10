@@ -5,13 +5,15 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.guards import require_csrf_protection, require_object_permission
-from app.core.auth import get_current_user_id
+from app.api.v1.guards import (
+    get_current_mutation_user,
+    require_csrf_protection,
+    require_object_permission,
+)
 from app.core.database import get_db
 from app.core.errors import ForbiddenError
 from app.models.coordination import Request as HospitalRequest
 from app.models.user import User, UserRole
-from app.repositories.base import BaseRepository
 from app.schemas.request import (
     AlternateOfferAcceptRequest,
     AlternateOfferHospitalAcceptRequest,
@@ -24,19 +26,6 @@ from app.schemas.request import (
 from app.services.coordination import CoordinationService
 
 router = APIRouter(prefix="/incidents", tags=["requests"])
-
-
-async def get_current_user(
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-) -> User:
-    """Get current authenticated user."""
-    user_id = get_current_user_id(request)
-    user_repo = BaseRepository(User, db)
-    user = await user_repo.get(user_id)
-    if not user or not user.active:
-        raise HTTPException(status_code=401, detail="User not found")
-    return user
 
 
 def check_permission(user: User, permission: str) -> None:
@@ -56,7 +45,7 @@ async def create_request(
     request: Request,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_mutation_user),
     _csrf: None = Depends(require_csrf_protection),
 ):
     """Create a hospital request for an incident."""
@@ -77,7 +66,7 @@ async def accept_request(
     request: Request,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_mutation_user),
     _csrf: None = Depends(require_csrf_protection),
 ):
     """Accept request (hospital)."""
@@ -98,7 +87,7 @@ async def reject_request(
     request: Request,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_mutation_user),
     _csrf: None = Depends(require_csrf_protection),
 ):
     """Reject request (hospital)."""
@@ -119,7 +108,7 @@ async def accept_alternate_offer(
     request: Request,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_mutation_user),
     _csrf: None = Depends(require_csrf_protection),
 ):
     """Accept alternate offer (crew).
@@ -149,7 +138,7 @@ async def hospital_accept_alternate_offer(
     request: Request,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_mutation_user),
     _csrf: None = Depends(require_csrf_protection),
 ):
     """Hospital accepts alternate offer.
@@ -176,7 +165,7 @@ async def hospital_reject_alternate_offer(
     request: Request,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_mutation_user),
     _csrf: None = Depends(require_csrf_protection),
 ):
     """Hospital rejects alternate offer.

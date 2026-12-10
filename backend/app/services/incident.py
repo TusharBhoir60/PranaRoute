@@ -4,7 +4,7 @@ from datetime import timedelta
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import get_server_time_utc
@@ -14,6 +14,7 @@ from app.core.errors import (
     InvalidInputError,
     InvalidTransitionError,
     NotFoundError,
+    RateLimitedError,
     StaleVersionError,
 )
 from app.models.coordination import HoldState, Request
@@ -25,7 +26,7 @@ from app.models.incident import (
     Incident,
     IncidentState,
 )
-from app.models.user import Crew, User, UserRole
+from app.models.user import Crew, DemoWorkspace, User, UserRole
 from app.repositories.coordination import CoordinationRepository
 from app.repositories.incident import IncidentRepository
 from app.schemas.incident import (
@@ -55,11 +56,24 @@ class IncidentService:
         self, data: IncidentCreate, actor: User, idempotency_key: str
     ) -> Incident:
         """Create exactly one incident for a crew command."""
-        crew_id = await self.session.scalar(
-            select(Crew.id).where(Crew.id == data.crew_id).with_for_update()
+        workspace: DemoWorkspace | None = None
+        if actor.workspace_id is not None:
+            # Lock DemoWorkspace before Crew/Incident to serialize per-workspace incident caps.
+            workspace = await self.session.scalar(
+                select(DemoWorkspace)
+                .where(DemoWorkspace.id == actor.workspace_id)
+                .with_for_update()
+            )
+            server_time = await get_server_time_utc(self.session)
+            if not workspace or not workspace.active or workspace.expires_at <= server_time:
+                raise ForbiddenError("Demo workspace is inactive or expired")
+
+        crew = await self.session.scalar(
+            select(Crew).where(Crew.id == data.crew_id).with_for_update()
         )
-        if not crew_id:
+        if not crew or crew.workspace_id != actor.workspace_id:
             raise NotFoundError("Crew not found")
+        crew_id = crew.id
         request_hash = CoordinationService.hash_request(data)
         existing = await self.coord_repo.check_idempotency(
             actor_id=actor.id,
@@ -70,12 +84,28 @@ class IncidentService:
         )
         if existing:
             return await self.session.get(Incident, UUID(existing["incident_id"]))
+
+        if workspace is not None:
+            incident_count = (
+                await self.session.scalar(
+                    select(func.count())
+                    .select_from(Incident)
+                    .where(Incident.workspace_id == workspace.id)
+                )
+            ) or 0
+            if incident_count >= settings.public_demo_max_incidents_per_workspace:
+                raise RateLimitedError(
+                    "Maximum synthetic incidents reached for this demo workspace",
+                    retry_after=300,
+                )
+
         incident = await self.incident_repo.create_with_payload(
             crew_id=data.crew_id,
             location_ref=data.location_ref,
             pathway_code=data.pathway_code,
             acuity_code=data.acuity_code,
             fmc_at=data.fmc_at,
+            workspace_id=crew.workspace_id,
         )
 
         # Add event
@@ -230,7 +260,7 @@ class IncidentService:
             return incident
 
         facility = await self.session.get(Facility, data.facility_id)
-        if not facility or not facility.simulated:
+        if not facility or not facility.simulated or facility.workspace_id != incident.workspace_id:
             raise NotFoundError("Synthetic destination not found")
 
         if incident.destination_facility_id == data.facility_id:
@@ -281,7 +311,7 @@ class IncidentService:
         if incident.state not in (IncidentState.CREATED, IncidentState.EN_ROUTE):
             raise InvalidTransitionError("Cannot divert in current state")
         facility = await self.session.get(Facility, data.facility_id)
-        if not facility or not facility.simulated:
+        if not facility or not facility.simulated or facility.workspace_id != incident.workspace_id:
             raise NotFoundError("Synthetic destination not found")
 
         if incident.destination_facility_id == data.facility_id:

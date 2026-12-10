@@ -7,15 +7,18 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.v1.guards import require_csrf_protection, require_object_permission
-from app.core.auth import get_current_user_id
+from app.api.v1.guards import (
+    get_current_mutation_user,
+    get_current_user,
+    require_csrf_protection,
+    require_object_permission,
+)
 from app.core.database import get_db
 from app.core.errors import ForbiddenError, MissingPreconditionError
 from app.models.coordination import Request as CoordinationRequest
 from app.models.coordination import RequestState
 from app.models.facility import Facility
 from app.models.user import User, UserRole
-from app.repositories.base import BaseRepository
 from app.schemas.hospital import (
     CapabilitySummary,
     FacilitySummary,
@@ -29,19 +32,6 @@ from app.schemas.hospital import (
 from app.services.readiness import ReadinessService
 
 router = APIRouter(prefix="/hospitals", tags=["hospitals"])
-
-
-async def get_current_user(
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-) -> User:
-    """Get current authenticated user."""
-    user_id = get_current_user_id(request)
-    user_repo = BaseRepository(User, db)
-    user = await user_repo.get(user_id)
-    if not user or not user.active:
-        raise HTTPException(status_code=401, detail="User not found")
-    return user
 
 
 def check_permission(user: User, permission: str) -> None:
@@ -58,11 +48,15 @@ async def list_hospitals(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """List hospitals with capabilities and capacities."""
+    """List hospitals with capabilities and capacities within the caller's workspace."""
     check_permission(current_user, "hospital:read")
 
-    # Get all facilities with capabilities and capacities
-    stmt = select(Facility).where(Facility.simulated.is_(True))
+    workspace_filter = (
+        Facility.workspace_id.is_(None)
+        if current_user.workspace_id is None
+        else Facility.workspace_id == current_user.workspace_id
+    )
+    stmt = select(Facility).where(Facility.simulated.is_(True), workspace_filter)
     if current_user.role == UserRole.HOSPITAL:
         stmt = stmt.where(Facility.id == current_user.facility_id)
     result = await db.execute(stmt.order_by(Facility.display_name))
@@ -156,7 +150,7 @@ async def submit_readiness(
     request: Request,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_mutation_user),
     _csrf: None = Depends(require_csrf_protection),
 ):
     """Submit readiness report (hospital staff)."""
