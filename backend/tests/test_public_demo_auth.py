@@ -1,19 +1,26 @@
 """PostgreSQL-backed tests for isolated public demo workspaces and authentication."""
 
+import asyncio
+import importlib.util
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from alembic.operations import Operations
+from alembic.runtime.migration import MigrationContext
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete, select, update
+from sqlalchemy import create_engine as create_sync_engine
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from starlette.requests import Request as StarletteRequest
 from starlette.websockets import WebSocketDisconnect
 
 from app.core.auth import hash_password
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.core.database import get_db
 from app.main import create_app
 from app.models.coordination import Hold, HoldAllocation
@@ -22,7 +29,13 @@ from app.models.events import Audit, IdempotencyRecord, IncidentEvent, Outbox
 from app.models.facility import Facility
 from app.models.incident import ClinicalPayload, Incident, RankSnapshot
 from app.models.user import Crew, CrewMember, DemoWorkspace, User, UserRole
-from app.services.workspace import cleanup_expired_demo_workspaces, public_demo_rate_limiter
+from app.services.workspace import (
+    cleanup_expired_demo_workspaces,
+    client_rate_limit_key,
+    count_public_demo_records,
+    public_demo_rate_limiter,
+    purge_all_public_demo_workspaces,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -874,3 +887,408 @@ async def test_logout_expiry_rate_limits_cap_and_cleanup(
         assert int(limited_join.headers["retry-after"]) >= 1
     finally:
         await _cleanup_workspaces(test_engine, workspace_ids)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_workspace_creation_respects_active_cap_atomically(
+    test_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+):
+    """Concurrent PostgreSQL creations cannot exceed public_demo_max_active_workspaces."""
+    monkeypatch.setattr(settings, "public_demo_max_active_workspaces", 3)
+    monkeypatch.setattr(settings, "public_demo_create_rate_limit", 50)
+    workspace_ids: list[str] = []
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+
+    async def _create_one():
+        async with _isolated_client(test_engine) as c:
+            return await c.post("/api/v1/auth/demo", json={"role": "CREW"})
+
+    try:
+        responses = await asyncio.gather(*[_create_one() for _ in range(12)])
+        statuses = [r.status_code for r in responses]
+        for r in responses:
+            if r.status_code == 200:
+                workspace_ids.append(r.json()["user"]["workspace_id"])
+
+        assert statuses.count(200) == 3, statuses
+        assert statuses.count(429) == 9, statuses
+
+        async with sessions() as db:
+            db_count = (
+                await db.scalar(
+                    select(func.count())
+                    .select_from(DemoWorkspace)
+                    .where(DemoWorkspace.active.is_(True))
+                )
+            ) or 0
+        assert db_count == 3
+    finally:
+        await _cleanup_workspaces(test_engine, workspace_ids)
+
+
+def _fake_request(peer_ip: str, xff: str | None = None) -> StarletteRequest:
+    headers = []
+    if xff is not None:
+        headers.append((b"x-forwarded-for", xff.encode("latin-1")))
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/v1/auth/demo",
+        "headers": headers,
+        "client": (peer_ip, 443),
+    }
+    return StarletteRequest(scope)
+
+
+@pytest.mark.asyncio
+async def test_trusted_proxy_headers_prevent_ip_spoofing_and_handle_render_vercel(
+    client: AsyncClient, test_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+):
+    """Client IP resolution ignores untrusted forwarded headers and walks trusted proxies right-to-left."""
+    # Direct connection (trust_proxy_headers=False) ignores spoofed headers.
+    monkeypatch.setattr(settings, "trust_proxy_headers", False)
+    assert (
+        client_rate_limit_key(_fake_request("198.51.100.5", "1.2.3.4, 5.6.7.8")) == "198.51.100.5"
+    )
+
+    # Untrusted peer (not in trusted_proxy_cidrs) ignores forwarded headers even when enabled.
+    monkeypatch.setattr(settings, "trust_proxy_headers", True)
+    assert client_rate_limit_key(_fake_request("198.51.100.5", "8.8.8.8")) == "198.51.100.5"
+
+    # Trusted Render internal proxy skips right-side trusted proxy hops and ignores left spoofing.
+    assert (
+        client_rate_limit_key(_fake_request("10.20.30.40", "1.1.1.1, 203.0.113.77"))
+        == "203.0.113.77"
+    )
+    assert (
+        client_rate_limit_key(_fake_request("100.64.1.5", "9.9.9.9, ::ffff:203.0.113.9, 10.0.0.2"))
+        == "203.0.113.9"
+    )
+    # Malformed XFF token falls back safely to last verified proxy peer.
+    assert client_rate_limit_key(_fake_request("10.0.0.2", "1.2.3.4, bad-token")) == "10.0.0.2"
+
+    # Explicit CDN/Vercel proxy CIDR strip works right-to-left without exposing /0 wildcard.
+    monkeypatch.setattr(
+        settings,
+        "trusted_proxy_cidrs_raw",
+        "10.0.0.0/8,100.64.0.0/10,203.0.113.0/24",
+    )
+    assert (
+        client_rate_limit_key(_fake_request("10.0.0.2", "8.8.8.8, 198.51.100.99, 203.0.113.10"))
+        == "198.51.100.99"
+    )
+    with pytest.raises(ValueError, match="wildcard /0"):
+        Settings(_env_file=None, trusted_proxy_cidrs="0.0.0.0/0")
+
+    # End-to-end rate limit bypass check: rotating spoofed XFF cannot evade create limit.
+    monkeypatch.setattr(settings, "trust_proxy_headers", False)
+    monkeypatch.setattr(settings, "public_demo_create_rate_limit", 1)
+    workspace_ids: list[str] = []
+    try:
+        first = await client.post(
+            "/api/v1/auth/demo",
+            json={"role": "CREW"},
+            headers={"X-Forwarded-For": "1.1.1.1"},
+        )
+        assert first.status_code == 200
+        workspace_ids.append(first.json()["user"]["workspace_id"])
+        bypass_attempt = await client.post(
+            "/api/v1/auth/demo",
+            json={"role": "CREW"},
+            headers={"X-Forwarded-For": "2.2.2.2"},
+        )
+        assert bypass_attempt.status_code == 429
+    finally:
+        await _cleanup_workspaces(test_engine, workspace_ids)
+
+
+@pytest.mark.asyncio
+async def test_per_workspace_incident_limit_and_mutation_rate_limits(
+    client: AsyncClient, test_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+):
+    """Per-workspace incident cap holds concurrently and mutation rate limits protect demo endpoints."""
+    monkeypatch.setattr(settings, "public_demo_max_incidents_per_workspace", 2)
+    monkeypatch.setattr(settings, "public_demo_mutation_rate_limit", 50)
+    monkeypatch.setattr(settings, "public_demo_workspace_mutation_rate_limit", 100)
+    workspace_ids: list[str] = []
+
+    try:
+        crew_a = await _start_demo_bearer(client, "CREW", crew_label="Ambulance 101")
+        ws_a = crew_a["user"]["workspace_id"]
+        code_a = crew_a["user"]["workspace_code"]
+        workspace_ids.append(ws_a)
+        crew_a2 = await _start_demo_bearer(
+            client, "CREW", workspace_code=code_a, crew_label="Ambulance 102"
+        )
+        ws_b = await _start_demo_bearer(client, "CREW", crew_label="Ambulance 101")
+        workspace_ids.append(ws_b["user"]["workspace_id"])
+
+        async def _create_inc(actor: dict, idx: int, idem: str | None = None):
+            csrf = actor["_headers"]["X-CSRF-Token"]
+            hdrs = {
+                "Authorization": actor["_headers"]["Authorization"],
+                "X-CSRF-Token": csrf,
+                "Cookie": f"pranaroute_csrf={csrf}",
+                "Idempotency-Key": idem or f"cap-{idx}-{uuid4()}",
+            }
+            async with _isolated_client(test_engine) as c:
+                return await c.post(
+                    "/api/v1/incidents",
+                    json={"crew_id": actor["user"]["crew_id"], "location_ref": f"Spot {idx}"},
+                    headers=hdrs,
+                )
+
+        # First create one incident deterministically to test idempotent replay at cap,
+        # then race 4 concurrent creations across two crews in the same workspace.
+        first_inc = await _create_inc(crew_a, 1, idem="replay-key-1")
+        assert first_inc.status_code == 201
+
+        results = await asyncio.gather(
+            _create_inc(crew_a, 2),
+            _create_inc(crew_a2, 3),
+            _create_inc(crew_a2, 4),
+            _create_inc(crew_a, 5),
+        )
+        statuses = [r.status_code for r in results]
+        assert statuses.count(201) == 1, statuses
+        assert statuses.count(429) == 3, statuses
+
+        replay = await _create_inc(crew_a, 1, idem="replay-key-1")
+        assert replay.status_code == 201
+        assert replay.json()["id"] == first_inc.json()["id"]
+
+        # Unrelated Workspace B retains its own incident budget.
+        b_inc = await _create_inc(ws_b, 10)
+        assert b_inc.status_code == 201
+
+        # Pick an already-created incident and verify mutation rate limits trigger cleanly.
+        inc_a = first_inc.json()
+        public_demo_rate_limiter.reset()
+        monkeypatch.setattr(settings, "trust_proxy_headers", True)
+        monkeypatch.setattr(settings, "public_demo_mutation_rate_limit", 2)
+        monkeypatch.setattr(settings, "public_demo_workspace_mutation_rate_limit", 3)
+        monkeypatch.setattr(settings, "public_demo_mutation_window_seconds", 60)
+
+        actor_for_inc = crew_a if inc_a["crew_id"] == crew_a["user"]["crew_id"] else crew_a2
+        actor_hdr = {**actor_for_inc["_headers"], "X-Forwarded-For": "203.0.113.10"}
+        disp_a = await _start_demo_bearer(client, "DISPATCH", workspace_code=code_a)
+        disp_hdr = {**disp_a["_headers"], "X-Forwarded-For": "203.0.113.20"}
+
+        m1 = await client.post(
+            f"/api/v1/incidents/{inc_a['id']}/intake",
+            json={
+                "origin": inc_a["location_ref"],
+                "pathway_code": "STEMI_SUSPECTED",
+                "acuity_code": "RED",
+                "observed_at": inc_a["created_at"],
+                "expected_state_version": inc_a["state_version"],
+            },
+            headers={**actor_hdr, "Idempotency-Key": f"mut1-{uuid4()}"},
+        )
+        assert m1.status_code == 200, m1.text
+
+        m2 = await client.post(
+            f"/api/v1/incidents/{inc_a['id']}/vitals",
+            json={
+                "sample_id": str(uuid4()),
+                "observation_time": inc_a["created_at"],
+                "vitals": {"heart_rate": 80},
+                "expected_state_version": m1.json()["state_version"],
+            },
+            headers={**actor_hdr, "Idempotency-Key": f"mut2-{uuid4()}"},
+        )
+        assert m2.status_code == 200, m2.text
+
+        # Third mutation by same client hits per-client mutation limit (2).
+        m3 = await client.post(
+            f"/api/v1/incidents/{inc_a['id']}/vitals",
+            json={
+                "sample_id": str(uuid4()),
+                "observation_time": inc_a["created_at"],
+                "vitals": {"heart_rate": 82},
+                "expected_state_version": m2.json()["state_version"],
+            },
+            headers={**actor_hdr, "Idempotency-Key": f"mut3-{uuid4()}"},
+        )
+        assert m3.status_code == 429
+        assert int(m3.headers["retry-after"]) >= 1
+
+        # Reads/polling stay unthrottled when mutation budget is saturated.
+        assert (
+            await client.get(
+                f"/api/v1/incidents/{inc_a['id']}/snapshot",
+                headers=actor_hdr,
+            )
+        ).status_code == 200
+
+        # A peer actor from a distinct IP in Workspace A uses the 3rd workspace mutation slot;
+        # rejected m3 did not burn the shared workspace budget, and 4th hits ws cap.
+        m4 = await client.post(
+            f"/api/v1/incidents/{inc_a['id']}/rank",
+            json={
+                "expected_state_version": m2.json()["state_version"],
+                "location_ref": inc_a["location_ref"],
+            },
+            headers={**disp_hdr, "Idempotency-Key": f"mut4-{uuid4()}"},
+        )
+        assert m4.status_code == 201, m4.text
+
+        m5 = await client.post(
+            f"/api/v1/incidents/{inc_a['id']}/rank",
+            json={
+                "expected_state_version": m2.json()["state_version"],
+                "location_ref": inc_a["location_ref"],
+            },
+            headers={**disp_hdr, "Idempotency-Key": f"mut5-{uuid4()}"},
+        )
+        assert m5.status_code == 429
+        assert int(m5.headers["retry-after"]) >= 1
+    finally:
+        await _cleanup_workspaces(test_engine, workspace_ids)
+
+
+@pytest.mark.asyncio
+async def test_hosted_defaults_disable_public_demo_unless_explicitly_enabled(
+    client: AsyncClient, test_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+):
+    """Hosted staging/production default public demo off unless explicitly enabled."""
+    assert Settings(_env_file=None, app_env="staging").public_demo_auth_enabled is False
+    assert Settings(_env_file=None, app_env="production").public_demo_auth_enabled is False
+    assert Settings(_env_file=None, app_env="demo").public_demo_auth_enabled is True
+    assert Settings(_env_file=None, app_env="test").public_demo_auth_enabled is True
+    assert (
+        Settings(
+            _env_file=None, app_env="staging", public_demo_auth_enabled="true"
+        ).public_demo_auth_enabled
+        is True
+    )
+
+    workspace_ids: list[str] = []
+    try:
+        sess = await _start_demo_bearer(client, "CREW")
+        workspace_ids.append(sess["user"]["workspace_id"])
+
+        monkeypatch.setattr(settings, "public_demo_auth_enabled", False)
+        opts = await client.get("/api/v1/auth/demo/options")
+        assert opts.status_code == 200
+        assert opts.json()["enabled"] is False
+
+        create_denied = await client.post("/api/v1/auth/demo", json={"role": "CREW"})
+        assert create_denied.status_code == 403
+
+        existing_me = await client.get(
+            "/api/v1/auth/me", headers={"Authorization": f"Bearer {sess['access_token']}"}
+        )
+        assert existing_me.status_code == 401
+    finally:
+        monkeypatch.setattr(settings, "public_demo_auth_enabled", True)
+        await _cleanup_workspaces(test_engine, workspace_ids)
+
+
+@pytest.mark.asyncio
+async def test_downgrade_refuses_live_public_rows_and_purge_prepares_safe_rollback(
+    client: AsyncClient, test_engine: AsyncEngine
+):
+    """Downgrade refuses while public data exists; full purge removes all public rows safely."""
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    private_ids: dict[str, UUID] = {}
+    workspace_ids: list[str] = []
+
+    mig_path = (
+        Path(__file__).resolve().parents[1]
+        / "migrations"
+        / "versions"
+        / "a4f9c2d1e8b3_add_public_demo_workspaces.py"
+    )
+    spec = importlib.util.spec_from_file_location("mig_public_demo", mig_path)
+    assert spec and spec.loader
+    mig_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mig_mod)
+
+    try:
+        # Create one private baseline user + crew + incident that must survive purge untouched.
+        async with sessions.begin() as db:
+            crew = Crew(demo_label=f"Ambulance Survive {uuid4().hex[:4]}")
+            db.add(crew)
+            await db.flush()
+            priv_user = User(
+                login=f"priv_survive_{uuid4().hex[:6]}",
+                password_hash=hash_password("PrivateSurvive#2026"),
+                role=UserRole.CREW,
+                active=True,
+                is_public_demo=False,
+                workspace_id=None,
+            )
+            db.add(priv_user)
+            await db.flush()
+            db.add(CrewMember(crew_id=crew.id, user_id=priv_user.id, active=True))
+            priv_inc = Incident(
+                crew_id=crew.id,
+                location_ref="Private Rollback Survive",
+                simulated=True,
+                workspace_id=None,
+            )
+            db.add(priv_inc)
+            await db.flush()
+            private_ids = {"crew_id": crew.id, "user_id": priv_user.id, "inc_id": priv_inc.id}
+
+        # Create active public demo session + incident.
+        pub = await _start_demo_bearer(client, "CREW")
+        workspace_ids.append(pub["user"]["workspace_id"])
+        inc_resp = await client.post(
+            "/api/v1/incidents",
+            json={"crew_id": pub["user"]["crew_id"], "location_ref": "Andheri Station, Mumbai"},
+            headers={**pub["_headers"], "Idempotency-Key": f"rb-{uuid4()}"},
+        )
+        assert inc_resp.status_code == 201
+
+        # Migration downgrade guard MUST refuse while public workspace rows exist.
+        sync_url = test_engine.url.render_as_string(hide_password=False).replace(
+            "+asyncpg", "+psycopg"
+        )
+        sync_engine = create_sync_engine(sync_url)
+        try:
+            with sync_engine.connect() as conn:
+                with conn.begin() as tx:
+                    mc = MigrationContext.configure(conn)
+                    with Operations.context(mc):
+                        with pytest.raises(RuntimeError, match="Unsafe downgrade aborted"):
+                            mig_mod.downgrade()
+                    tx.rollback()
+        finally:
+            sync_engine.dispose()
+
+        # Execute full rollback purge -> zero public rows remain, private rows intact, auth fails.
+        async with sessions.begin() as db:
+            counts_before = await count_public_demo_records(db)
+            assert counts_before["total"] > 0
+            purged = await purge_all_public_demo_workspaces(db)
+            assert purged >= 1
+            counts_after = await count_public_demo_records(db)
+            assert counts_after == {
+                "workspaces": 0,
+                "users": 0,
+                "crews": 0,
+                "facilities": 0,
+                "incidents": 0,
+                "total": 0,
+            }
+            assert await db.get(User, private_ids["user_id"]) is not None
+            assert await db.get(Incident, private_ids["inc_id"]) is not None
+
+        workspace_ids.clear()
+        assert (
+            await client.get(
+                "/api/v1/auth/me", headers={"Authorization": f"Bearer {pub['access_token']}"}
+            )
+        ).status_code == 401
+    finally:
+        await _cleanup_workspaces(test_engine, workspace_ids)
+        if private_ids:
+            async with sessions.begin() as db:
+                await db.execute(delete(Incident).where(Incident.id == private_ids["inc_id"]))
+                await db.execute(
+                    delete(CrewMember).where(CrewMember.crew_id == private_ids["crew_id"])
+                )
+                await db.execute(delete(Crew).where(Crew.id == private_ids["crew_id"]))
+                await db.execute(delete(User).where(User.id == private_ids["user_id"]))
