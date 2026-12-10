@@ -15,6 +15,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -83,7 +84,7 @@ class Facility(Base, UUIDMixin, TimestampMixin):
 
     __tablename__ = "facilities"
 
-    fixture_key: Mapped[str] = mapped_column(String(50), unique=True, nullable=False, index=True)
+    fixture_key: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     display_name: Mapped[str] = mapped_column(String(200), nullable=False)
     lat: Mapped[Decimal] = mapped_column(
         nullable=False,
@@ -98,6 +99,12 @@ class Facility(Base, UUIDMixin, TimestampMixin):
     )
     simulated: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     registry_id: Mapped[str | None] = mapped_column(String(100), nullable=True)  # ABDM facility ID
+    workspace_id: Mapped[PG_UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("demo_workspaces.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
 
     # Relationships
     users: Mapped[list["User"]] = relationship(back_populates="facility")
@@ -115,6 +122,19 @@ class Facility(Base, UUIDMixin, TimestampMixin):
     __table_args__ = (
         CheckConstraint("lat >= -90 AND lat <= 90", name="ck_facility_lat"),
         CheckConstraint("lon >= -180 AND lon <= 180", name="ck_facility_lon"),
+        Index(
+            "uq_facilities_private_fixture_key",
+            "fixture_key",
+            unique=True,
+            postgresql_where=text("workspace_id IS NULL"),
+        ),
+        Index(
+            "uq_facilities_workspace_fixture_key",
+            "workspace_id",
+            "fixture_key",
+            unique=True,
+            postgresql_where=text("workspace_id IS NOT NULL"),
+        ),
     )
 
     def __repr__(self) -> str:

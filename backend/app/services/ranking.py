@@ -48,7 +48,9 @@ class RankingService:
             raise InvalidInputError("Ranking origin must match the confirmed intake")
 
         pathway_code = incident.clinical_payload.pathway_code
-        facilities = await self.facility_repo.list_eligible_for_pathway(pathway_code)
+        facilities = await self.facility_repo.list_eligible_for_pathway(
+            pathway_code, workspace_id=incident.workspace_id
+        )
         server_time = await get_server_time_utc(self.session)
 
         candidates = []

@@ -98,6 +98,54 @@ class Settings(BaseSettings):
         description="Rotate existing seeded demo account passwords to configured values",
     )
 
+    # Public self-service demo sessions and workspace isolation
+    public_demo_auth_enabled: bool = Field(
+        default=True,
+        description="Allow unauthenticated visitors to launch temporary isolated demo workspaces",
+    )
+    public_demo_workspace_ttl_seconds: int = Field(
+        default=7200,
+        ge=60,
+        le=86400,
+        description="Public demo workspace lifetime in seconds",
+    )
+    public_demo_session_max_age_seconds: int = Field(
+        default=1800,
+        ge=60,
+        le=14400,
+        description="Maximum public demo session token/cookie lifetime in seconds",
+    )
+    public_demo_max_active_workspaces: int = Field(
+        default=50,
+        ge=1,
+        le=500,
+        description="Maximum active concurrent public demo workspaces",
+    )
+    public_demo_max_users_per_workspace: int = Field(
+        default=20,
+        ge=3,
+        le=100,
+        description="Maximum participant sessions allowed in one public demo workspace",
+    )
+    public_demo_create_rate_limit: int = Field(
+        default=10,
+        ge=1,
+        le=200,
+        description="Maximum workspace creation requests per client per rate window",
+    )
+    public_demo_join_rate_limit: int = Field(
+        default=20,
+        ge=1,
+        le=400,
+        description="Maximum workspace join attempts per client per rate window",
+    )
+    public_demo_rate_window_seconds: int = Field(
+        default=600,
+        ge=10,
+        le=3600,
+        description="Sliding rate-limit window for public demo auth requests",
+    )
+
     # Policy and ruleset versions
     policy_version: str = Field(default="demo-v1", description="Policy version")
     ruleset_version: str = Field(default="suspected-stemi-demo-v1", description="Ruleset version")
@@ -133,7 +181,9 @@ class Settings(BaseSettings):
         default=0.5, ge=0.0, le=1.0, description="Neutral historical prior pi"
     )
 
-    @field_validator("demo_mode", "demo_user_rotate_passwords", mode="before")
+    @field_validator(
+        "demo_mode", "demo_user_rotate_passwords", "public_demo_auth_enabled", mode="before"
+    )
     @classmethod
     def parse_demo_mode(cls, v):
         if isinstance(v, str):

@@ -77,26 +77,45 @@ def decode_token(token: str) -> dict[str, Any] | None:
         return None
 
 
-def get_current_user_id(request: Request) -> UUID:
-    """Extract user ID from Authorization header (primary) or session cookie (fallback)."""
-    # Try Authorization header first (for API clients)
+def decode_auth_context_from_token(token: str) -> tuple[UUID, dict[str, Any]]:
+    """Extract user ID and claims from a JWT token string."""
+    payload = decode_token(token)
+    if payload and isinstance(payload.get("sub"), str):
+        try:
+            return UUID(payload["sub"]), payload
+        except ValueError:
+            pass
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid token",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def get_current_auth_context(request: Request) -> tuple[UUID, dict[str, Any]]:
+    """Extract user ID and token claims from Authorization header (primary) or cookie."""
     auth_header = request.headers.get("Authorization")
     if auth_header and auth_header.startswith("Bearer "):
         try:
-            return get_current_user_id_from_token(auth_header[7:])
+            return decode_auth_context_from_token(auth_header[7:])
         except HTTPException:
             pass
 
-    # Fallback to session cookie (for browser-based sessions)
     session_token = request.cookies.get(settings.session_cookie_name)
     if session_token:
-        return get_current_user_id_from_token(session_token)
+        return decode_auth_context_from_token(session_token)
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Not authenticated",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+
+def get_current_user_id(request: Request) -> UUID:
+    """Extract user ID from Authorization header (primary) or session cookie (fallback)."""
+    user_id, _ = get_current_auth_context(request)
+    return user_id
 
 
 def get_current_user_id_optional(request: Request) -> UUID | None:
@@ -109,17 +128,8 @@ def get_current_user_id_optional(request: Request) -> UUID | None:
 
 def get_current_user_id_from_token(token: str) -> UUID:
     """Extract user ID from a JWT token string (for WebSocket auth)."""
-    payload = decode_token(token)
-    if payload and isinstance(payload.get("sub"), str):
-        try:
-            return UUID(payload["sub"])
-        except ValueError:
-            pass
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Invalid token",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
+    user_id, _ = decode_auth_context_from_token(token)
+    return user_id
 
 
 # Role constants
@@ -244,7 +254,7 @@ def secure_session_cookies() -> bool:
     return settings.app_env in {"staging", "production"}
 
 
-def set_csrf_cookie(response: Response, token: str) -> None:
+def set_csrf_cookie(response: Response, token: str, max_age: int | None = None) -> None:
     """Set CSRF token cookie (accessible to JavaScript for double-submit pattern)."""
     response.set_cookie(
         key=CSRF_COOKIE_NAME,
@@ -252,14 +262,33 @@ def set_csrf_cookie(response: Response, token: str) -> None:
         httponly=False,  # JavaScript needs to read this for double-submit
         secure=secure_session_cookies(),
         samesite="lax",
-        max_age=settings.session_max_age_seconds,
+        max_age=settings.session_max_age_seconds if max_age is None else max_age,
         path="/",
     )
 
 
+def set_session_cookies(response: Response, token: str, expires_in: int) -> None:
+    """Set host-only session cookie and companion double-submit CSRF cookie."""
+    response.set_cookie(
+        key=settings.session_cookie_name,
+        value=token,
+        httponly=True,
+        secure=secure_session_cookies(),
+        samesite="lax",
+        max_age=expires_in,
+        path="/",
+    )
+    set_csrf_cookie(response, generate_csrf_token(), max_age=expires_in)
+
+
 def clear_csrf_cookie(response: Response) -> None:
     """Clear CSRF token cookie."""
-    response.delete_cookie(CSRF_COOKIE_NAME, path="/", secure=secure_session_cookies())
+    response.delete_cookie(
+        CSRF_COOKIE_NAME,
+        path="/",
+        secure=secure_session_cookies(),
+        samesite="lax",
+    )
 
 
 def require_allowed_http_origin(request: Request) -> None:

@@ -6,8 +6,11 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.guards import require_csrf_protection, require_object_permission
-from app.core.auth import get_current_user_id
+from app.api.v1.guards import (
+    get_current_user,
+    require_csrf_protection,
+    require_object_permission,
+)
 from app.core.clock import get_server_time_utc
 from app.core.database import get_db
 from app.core.errors import ForbiddenError
@@ -16,7 +19,6 @@ from app.models.coordination import Request as HospitalRequest
 from app.models.events import IncidentEvent
 from app.models.incident import ClinicalPayload, Incident, IncidentState, RankSnapshot
 from app.models.user import Crew, CrewMember, User, UserRole
-from app.repositories.base import BaseRepository
 from app.schemas.events import EventResponse
 from app.schemas.hold import HoldResponse
 from app.schemas.incident import (
@@ -39,19 +41,6 @@ from app.schemas.request import RequestResponse
 from app.services.incident import IncidentService
 
 router = APIRouter(prefix="/incidents", tags=["incidents"])
-
-
-async def get_current_user(
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-) -> User:
-    """Get current authenticated user."""
-    user_id = get_current_user_id(request)
-    user_repo = BaseRepository(User, db)
-    user = await user_repo.get(user_id)
-    if not user or not user.active:
-        raise HTTPException(status_code=401, detail="User not found")
-    return user
 
 
 def check_permission(user: User, permission: str) -> None:
@@ -100,9 +89,14 @@ async def list_incidents(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """List incidents (scoped to user's role)."""
+    """List incidents (scoped to user's role and workspace)."""
     check_permission(current_user, "incident:read")
-    query = select(Incident).where(Incident.simulated.is_(True))
+    workspace_filter = (
+        Incident.workspace_id.is_(None)
+        if current_user.workspace_id is None
+        else Incident.workspace_id == current_user.workspace_id
+    )
+    query = select(Incident).where(Incident.simulated.is_(True), workspace_filter)
     if current_user.role == UserRole.CREW:
         query = query.where(
             Incident.crew_id.in_(
@@ -130,7 +124,12 @@ async def list_crews(
     if current_user.role not in (UserRole.CREW, UserRole.DISPATCH):
         raise ForbiddenError("Only crew or dispatch lists demo crews")
     check_permission(current_user, "incident:read")
-    query = select(Crew)
+    workspace_filter = (
+        Crew.workspace_id.is_(None)
+        if current_user.workspace_id is None
+        else Crew.workspace_id == current_user.workspace_id
+    )
+    query = select(Crew).where(workspace_filter)
     if current_user.role == UserRole.CREW:
         query = query.where(
             Crew.id.in_(
@@ -331,12 +330,18 @@ async def get_pre_alert(
     if current_user.role != UserRole.HOSPITAL or not current_user.facility_id:
         raise ForbiddenError("Receiving hospital access required")
     server_time = await get_server_time_utc(db)
+    workspace_filter = (
+        Incident.workspace_id.is_(None)
+        if current_user.workspace_id is None
+        else Incident.workspace_id == current_user.workspace_id
+    )
     query = (
         select(ClinicalPayload)
         .join(Incident, Incident.id == ClinicalPayload.incident_id)
         .join(HospitalRequest, HospitalRequest.incident_id == Incident.id)
         .where(
             Incident.id == incident_id,
+            workspace_filter,
             Incident.destination_facility_id == current_user.facility_id,
             Incident.state.in_(
                 (IncidentState.CREATED, IncidentState.EN_ROUTE, IncidentState.ARRIVED)

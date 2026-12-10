@@ -55,11 +55,12 @@ class IncidentService:
         self, data: IncidentCreate, actor: User, idempotency_key: str
     ) -> Incident:
         """Create exactly one incident for a crew command."""
-        crew_id = await self.session.scalar(
-            select(Crew.id).where(Crew.id == data.crew_id).with_for_update()
+        crew = await self.session.scalar(
+            select(Crew).where(Crew.id == data.crew_id).with_for_update()
         )
-        if not crew_id:
+        if not crew or crew.workspace_id != actor.workspace_id:
             raise NotFoundError("Crew not found")
+        crew_id = crew.id
         request_hash = CoordinationService.hash_request(data)
         existing = await self.coord_repo.check_idempotency(
             actor_id=actor.id,
@@ -76,6 +77,7 @@ class IncidentService:
             pathway_code=data.pathway_code,
             acuity_code=data.acuity_code,
             fmc_at=data.fmc_at,
+            workspace_id=crew.workspace_id,
         )
 
         # Add event
@@ -230,7 +232,7 @@ class IncidentService:
             return incident
 
         facility = await self.session.get(Facility, data.facility_id)
-        if not facility or not facility.simulated:
+        if not facility or not facility.simulated or facility.workspace_id != incident.workspace_id:
             raise NotFoundError("Synthetic destination not found")
 
         if incident.destination_facility_id == data.facility_id:
@@ -281,7 +283,7 @@ class IncidentService:
         if incident.state not in (IncidentState.CREATED, IncidentState.EN_ROUTE):
             raise InvalidTransitionError("Cannot divert in current state")
         facility = await self.session.get(Facility, data.facility_id)
-        if not facility or not facility.simulated:
+        if not facility or not facility.simulated or facility.workspace_id != incident.workspace_id:
             raise NotFoundError("Synthetic destination not found")
 
         if incident.destination_facility_id == data.facility_id:

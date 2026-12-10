@@ -13,12 +13,13 @@ from fastapi import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import get_current_user_id, get_current_user_id_from_token
+from app.api.v1.guards import validate_session_user
+from app.core.auth import decode_auth_context_from_token, get_current_auth_context
 from app.core.config import settings
 from app.core.database import async_session_maker, get_db
 from app.core.errors import ForbiddenError
 from app.models.events import IncidentEvent
-from app.models.user import User, UserRole
+from app.models.user import UserRole
 from app.repositories.events import EventRepository
 from app.schemas.events import EventResponse, EventsListResponse
 from app.services.auth import AuthService
@@ -27,12 +28,19 @@ router = APIRouter(prefix="/incidents", tags=["events"])
 EVENT_ROLES = {UserRole.CREW, UserRole.DISPATCH}
 
 
-async def can_read_events(db: AsyncSession, user_id: UUID, incident_id: UUID) -> bool:
+async def can_read_events(
+    db: AsyncSession,
+    user_id: UUID,
+    incident_id: UUID,
+    payload: dict | None = None,
+) -> bool:
+    try:
+        user = await validate_session_user(db, user_id, payload)
+    except (HTTPException, ForbiddenError):
+        return False
     auth = AuthService(db)
-    user = await db.get(User, user_id, populate_existing=True)
     return bool(
-        user
-        and user.role in EVENT_ROLES
+        user.role in EVENT_ROLES
         and await auth.check_object_permission(user, "incident:events", "incident", incident_id)
     )
 
@@ -47,7 +55,9 @@ async def get_events(
 ):
     """Return authorized incident history after the supplied sequence."""
     await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
-    if not await can_read_events(db, get_current_user_id(request), incident_id):
+    user_id, payload = get_current_auth_context(request)
+    await validate_session_user(db, user_id, payload)
+    if not await can_read_events(db, user_id, incident_id, payload):
         raise ForbiddenError("Permission denied: incident:events")
     events = await EventRepository(db).get_events_after(incident_id, after, limit)
     return EventsListResponse(
@@ -61,10 +71,10 @@ async def socket_permitted(db: AsyncSession, socket: WebSocket, incident_id: UUI
     if not token:
         return False
     try:
-        user_id = get_current_user_id_from_token(token)
+        user_id, payload = decode_auth_context_from_token(token)
     except HTTPException:
         return False
-    return await can_read_events(db, user_id, incident_id)
+    return await can_read_events(db, user_id, incident_id, payload)
 
 
 class ConnectionManager:

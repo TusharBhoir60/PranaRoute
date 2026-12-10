@@ -53,6 +53,9 @@ class Incident(Base, UUIDMixin, TimestampMixin, VersionMixin):
     crew_id: Mapped[UUID] = mapped_column(
         ForeignKey("crews.id", ondelete="RESTRICT"), nullable=False
     )
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("demo_workspaces.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     state: Mapped[IncidentState] = mapped_column(
         Enum(IncidentState, name="incident_state", create_constraint=True),
         default=IncidentState.CREATED,

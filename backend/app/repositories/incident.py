@@ -69,12 +69,14 @@ class IncidentRepository(BaseRepository[Incident]):
         pathway_code: str | None = None,
         acuity_code: str | None = None,
         fmc_at: datetime | None = None,
+        workspace_id: UUID | None = None,
     ) -> Incident:
         """Create incident with clinical payload."""
         from datetime import datetime
 
         incident = Incident(
             crew_id=crew_id,
+            workspace_id=workspace_id,
             location_ref=location_ref,
             fmc_at=fmc_at,
             simulated=True,

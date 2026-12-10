@@ -8,11 +8,13 @@ from sqlalchemy import and_, func, or_, select
 from app.core.database import get_db_context
 from app.models.coordination import Hold, HoldState, Request, RequestState
 from app.services.coordination import CoordinationService
+from app.services.workspace import cleanup_expired_demo_workspaces
 
 logger = logging.getLogger(__name__)
 
 
 async def run_coordination_worker() -> None:
+    sweep_counter = 0
     while True:
         try:
             async with get_db_context() as session:
@@ -53,6 +55,14 @@ async def run_coordination_worker() -> None:
             for hold_id, incident_id in holds:
                 async with get_db_context() as session:
                     await CoordinationService(session).expire_hold(hold_id, incident_id)
+
+            sweep_counter += 1
+            if sweep_counter >= 60:
+                sweep_counter = 0
+                async with get_db_context() as session:
+                    purged = await cleanup_expired_demo_workspaces(session, limit=20)
+                    if purged:
+                        await session.commit()
         except Exception:
             logger.warning(
                 "Could not apply synthetic coordination expiry transitions", exc_info=False

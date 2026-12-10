@@ -251,10 +251,13 @@ async def pranaroute_exception_handler(request: Request, exc: PranaRouteExceptio
     )
 
     response = ErrorResponse(error=error_detail, demo_mode=settings.demo_mode)
+    headers = {"X-Correlation-ID": correlation_id}
+    if exc.details and exc.details.get("retry_after") is not None:
+        headers["Retry-After"] = str(exc.details["retry_after"])
     return JSONResponse(
         status_code=exc.status_code,
         content=response.model_dump(),
-        headers={"X-Correlation-ID": correlation_id},
+        headers=headers,
     )
 
 

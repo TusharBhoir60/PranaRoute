@@ -42,11 +42,15 @@ class FacilityRepository(BaseRepository[Facility]):
         self,
         pathway_code: str,
         stabilization_required: bool = False,
+        workspace_id: UUID | None = None,
     ) -> list[Facility]:
-        """List facilities eligible for a clinical pathway."""
-        # This is a simplified version - in reality, this would check
-        # capability service codes against pathway requirements
-        stmt = select(Facility).where(Facility.simulated.is_(True))
+        """List facilities eligible for a clinical pathway within the workspace scope."""
+        workspace_filter = (
+            Facility.workspace_id.is_(None)
+            if workspace_id is None
+            else Facility.workspace_id == workspace_id
+        )
+        stmt = select(Facility).where(Facility.simulated.is_(True), workspace_filter)
 
         if stabilization_required:
             stmt = stmt.where(Facility.stabilization_status == StabilizationStatus.CAPABLE)
