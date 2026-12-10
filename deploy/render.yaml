@@ -39,3 +39,19 @@ services:
         value: '600'
       - key: HOLD_MAX_SECONDS
         value: '3600'
+      - key: PUBLIC_DEMO_AUTH_ENABLED
+        value: 'true'
+      - key: PUBLIC_DEMO_WORKSPACE_TTL_SECONDS
+        value: '7200'
+      - key: PUBLIC_DEMO_SESSION_MAX_AGE_SECONDS
+        value: '1800'
+      - key: PUBLIC_DEMO_MAX_ACTIVE_WORKSPACES
+        value: '50'
+      - key: PUBLIC_DEMO_MAX_USERS_PER_WORKSPACE
+        value: '20'
+      - key: PUBLIC_DEMO_CREATE_RATE_LIMIT
+        value: '10'
+      - key: PUBLIC_DEMO_JOIN_RATE_LIMIT
+        value: '20'
+      - key: PUBLIC_DEMO_RATE_WINDOW_SECONDS
+        value: '600'

@@ -47,7 +47,7 @@ Set the runtime connection as a Render secret. Supply the synchronous URL in the
 
 Use `deploy/render.yaml` for the existing web service. Set the service root to the repository root, and keep Python 3.12, `/health`, and one Uvicorn worker. The build installs `backend/requirements.txt`. The start command enters `backend/`, so `data/` remains at the repository root for fixtures. Run migrations from the operator environment before starting the release. Render's pre-deploy command is a paid instance option. [Render Blueprint reference](https://render.com/docs/blueprint-spec) · [Render Python version](https://render.com/docs/python-version)
 
-Set `DATABASE_URL` (async URL), `SECRET_KEY`, `ALLOWED_ORIGINS` using the verified Vercel HTTPS origin, `APP_ENV=staging`, `APP_DEBUG=false`, `DEMO_MODE=true`, `SESSION_COOKIE_NAME=pranaroute_session`, `SESSION_MAX_AGE_SECONDS=1800`, `ROUTING_PROVIDER=fixture`, and policy timers (`REQUEST_TIMEOUT_SECONDS=60`, `HOLD_INITIAL_MIN_SECONDS=1200`, `HOLD_ETA_BUFFER_SECONDS=600`, `HOLD_MAX_SECONDS=3600`). Redis can remain unset. Do not place `DEMO_USER_PASSWORD` on the web runtime or in `VITE_*` variables; seed credentials belong only in the one-off operator shell. Verify Auto-Deploy is Off in the existing service's dashboard. The Blueprint also disables automatic deploys.
+Set `DATABASE_URL` (async URL), `SECRET_KEY`, `ALLOWED_ORIGINS` using the verified Vercel HTTPS origin, `APP_ENV=staging`, `APP_DEBUG=false`, `DEMO_MODE=true`, `SESSION_COOKIE_NAME=pranaroute_session`, `SESSION_MAX_AGE_SECONDS=1800`, `ROUTING_PROVIDER=fixture`, policy timers (`REQUEST_TIMEOUT_SECONDS=60`, `HOLD_INITIAL_MIN_SECONDS=1200`, `HOLD_ETA_BUFFER_SECONDS=600`, `HOLD_MAX_SECONDS=3600`), and public demo bounds (`PUBLIC_DEMO_AUTH_ENABLED=true`, `PUBLIC_DEMO_WORKSPACE_TTL_SECONDS=7200`, `PUBLIC_DEMO_SESSION_MAX_AGE_SECONDS=1800`, `PUBLIC_DEMO_MAX_ACTIVE_WORKSPACES=50`, `PUBLIC_DEMO_MAX_USERS_PER_WORKSPACE=20`, `PUBLIC_DEMO_CREATE_RATE_LIMIT=10`, `PUBLIC_DEMO_JOIN_RATE_LIMIT=20`, `PUBLIC_DEMO_RATE_WINDOW_SECONDS=600`). Redis can remain unset. Public self-service sessions are issued exclusively for Crew, Hospital, and Dispatcher roles in isolated ephemeral workspaces (never Admin), expire cleanly, and purge bottom-up without affecting private accounts. Apply migration `a4f9c2d1e8b3` (`python -m alembic upgrade head`) before deploying this release. Do not place `DEMO_USER_PASSWORD` on the web runtime or in `VITE_*` variables; seed credentials belong only in the one-off operator shell. Verify Auto-Deploy is Off in the existing service's dashboard. The Blueprint also disables automatic deploys.
 
 ### Hosted Credential Initialization and Safe Seeding
 
@@ -66,6 +66,12 @@ Under `APP_ENV=staging` or `APP_ENV=production` (hosted), `python -m app.cli.see
 | `DEMO_USER_PASSWORD` | Seed shell | Shared private passphrase (`>= 12` chars) for synthetic accounts (`crew1`, `crew2`, `dispatch1`, `admin`, `hospital1`–`hospital8`) |
 | `DEMO_USER_PASSWORDS` | Optional | JSON object overriding individual logins (`'{"admin":"..."}'`) |
 | `DEMO_USER_ROTATE_PASSWORDS` | Optional (`false`) | Set `true` (or pass `--rotate-passwords`) only when rotating existing non-default passwords |
+| `PUBLIC_DEMO_AUTH_ENABLED` | Optional (`true`) | Enables non-admin public self-service Crew/Hospital/Dispatch workspaces when `DEMO_MODE=true` |
+| `PUBLIC_DEMO_WORKSPACE_TTL_SECONDS` | Optional (`7200`) | Public workspace lifetime before expiry and bottom-up cleanup |
+| `PUBLIC_DEMO_SESSION_MAX_AGE_SECONDS` | Optional (`1800`) | Cookie/JWT max lifetime for public demo participant sessions |
+| `PUBLIC_DEMO_MAX_ACTIVE_WORKSPACES` | Optional (`50`) | Active ephemeral workspace cap protecting free hosting tiers |
+| `PUBLIC_DEMO_MAX_USERS_PER_WORKSPACE` | Optional (`20`) | Maximum ephemeral participants per shared public demo workspace |
+| `PUBLIC_DEMO_CREATE_RATE_LIMIT` / `PUBLIC_DEMO_JOIN_RATE_LIMIT` / `PUBLIC_DEMO_RATE_WINDOW_SECONDS` | Optional (`10` / `20` / `600`) | Per-client sliding-window limits for workspace creation and shared join attempts |
 
 Run from `backend/` in the authorized operator shell after verifying the target database:
 

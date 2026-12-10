@@ -1,17 +1,16 @@
 # Execution state and resume checkpoint
 
-**Version:** 1.6 | **Date:** 2026-12-09 | **Status:** P0 stabilization CI green (`48216903242` at `4980121`) and release credential hardening (`3b590402179e526c165531bc2cb290de2b5c23c`) verified locally on `test/p0-browser-validation` (PR #13); pushing tracking update for final CI check and independent merge sign-off.
+**Version:** 1.7 | **Date:** 2026-12-10 | **Status:** Public self-service demo authentication and isolated shared demo workspaces implemented on `feat/public-demo-auth` (branched from `main` `258cc8ed`) and verified locally across all backend, unit, config, migration, and full-stack Playwright checks.
 
-**State:** IN_REVIEW for P0 stabilization and release-hardening gate (DEV-028 / MS05). Remote CI run `48216903242` passed 7/7 jobs at `498012181676ac8b495a17139c6ac52abf2f7112`. Local post-hardening verification at `3b590402179e526c165531bc2cb290de2b5c23c` passed: 72/72 backend Pytest tests (PostgreSQL), 10/10 Vitest tests, ESLint/tsc/Vercel Vite build (`0` `demo123` occurrences in `dist/`), Ruff check/format, CLI `APP_ENV=staging` seed lifecycle verification, `deploy/check_config.py`, `docker compose config --quiet`, and 22/22 Playwright full-stack browser tests. Prototype URL NOT_DEPLOYED.
+**State:** IN_REVIEW (`feat/public-demo-auth` preparing PR against `main`). Preserves all P0 contracts, private password auth, cookie/CSRF/Origin enforcement, and non-admin restrictions while enabling self-service Crew/Hospital/Dispatcher workspaces with shareable join codes, bounded caps/rate limits, and bottom-up expiry cleanup. Local verification on PostgreSQL 14 passed: Ruff check/format (`69` files), `pytest` (`78/78`), `alembic check` + `downgrade -1` + `upgrade head` (`a4f9c2d1e8b3`) + repeated `app.cli.seed`, `deploy/check_config.py`, `docker compose config --quiet`, ESLint/`tsc --noEmit`/`vitest` (`13/13`), Vercel `VITE_DISABLE_WEBSOCKET=true` build (`0` `demo123` occurrences in `dist/`), and Playwright (`24/24`).
 
 | Field | Current value |
 |---|---|
 | Active package | WP05 (DEV-028 P0 acceptance & release-hardening gate) |
 | Last verified CI | PR #13 run `48216903242` (`498012181676ac8b495a17139c6ac52abf2f7112`) — 7/7 jobs green |
-| Latest code commit | `3b590402179e526c165531bc2cb290de2b5c23c` (`test/p0-browser-validation` / `main` at `8c29db2415b52a0f38aa9adfe262431a5b670f47`) |
-| Active PRs | PR #13 (`https://github.com/TusharBhoir60/PranaRoute/pull/13`) |
-| Completed DEV IDs | DEV-001 (authorized), DEV-002 (DONE); DEV-003–028 implemented and verified in `IN_REVIEW` pending final CI check and merge approval |
-| Next authorized action | Verify final CI run on PR #13 and await independent maintainer merge approval before hosted rollout |
+| Active branch / base | `feat/public-demo-auth` / `main` (`258cc8ed`) |
+| Latest local verification | Ruff clean (`69` files), `pytest` `78/78`, `vitest` `13/13`, `playwright` `24/24`, Alembic `a4f9c2d1e8b3` round-trip, `check_config.py` + `docker compose config --quiet` exit 0 |
+| Next authorized action | Commit, push `feat/public-demo-auth`, open PR against `main`, verify remote GitHub Actions CI, and await owner approval before merge or Supabase migration + Render/Vercel rollout |
 | Submission URL | NOT_DEPLOYED |
 | Release mode | Full backend-connected mode with WebSocket + CSRF + snapshot recovery; hosted seed requires private `DEMO_USER_PASSWORD` / `DEMO_USER_PASSWORDS`; compiled frontend omits local password shortcuts |
 | Critical blockers | Live hosted deployment awaits owner release execution/sign-off (not executed in PR stabilization) |

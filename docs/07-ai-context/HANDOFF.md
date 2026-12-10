@@ -1,6 +1,6 @@
 # PranaRoute — Current handoff and session transfer protocol
 
-**Version:** 1.7 | **Date:** 2026-12-09 | **Status:** P0 stabilization (`4980121`, CI run `48216903242` 7/7 green) and release credential hardening (`3b59040`) verified on `test/p0-browser-validation` (PR #13): 72 backend tests, 10 Vitest tests, and 22 Playwright full-stack browser tests passing locally against real PostgreSQL. Pushing for final CI check and maintainer merge approval.
+**Version:** 1.8 | **Date:** 2026-12-10 | **Status:** Public self-service demo authentication and workspace isolation implemented on `feat/public-demo-auth` (from `main` `258cc8ed`): `78/78` backend Pytest tests, `13/13` Vitest tests, and `24/24` full-stack Playwright browser tests passing locally against real PostgreSQL. Pushing branch for PR creation and remote CI verification without modifying or deploying live hosted infrastructure.
 
 ## 1. Current state
 
@@ -11,9 +11,9 @@ The repository runs end-to-end against real PostgreSQL and FastAPI with producti
 | Active milestone | MS05 — P0 acceptance & release-hardening gate (`IN_REVIEW`) |
 | Next candidate | Push to PR #13, verify final remote CI (PostgreSQL 16), and merge after maintainer review before manual hosted rollout |
 | Mode | QA / REVIEW |
-| Branch / base | `test/p0-browser-validation` / `main` |
-| Owner | Single developer / autonomous takeover; owner slots A–D remain unassigned |
-| Runtime/test evidence | CI `48216903242` (`4980121`): 7/7 green; Local (`3b59040`): `pytest` → 72/72 passed, `vitest` → 10/10 passed, `playwright` → 22/22 passed |
+| Branch / base | `feat/public-demo-auth` / `main` (`258cc8ed`) |
+| Owner | Autonomous engineering takeover; owner approval required before merge or hosted migration/deploy |
+| Runtime/test evidence | Local (`feat/public-demo-auth`): `pytest` → `78/78` passed, `vitest` → `13/13` passed, `playwright` → `24/24` passed, Alembic `a4f9c2d1e8b3` round-trip + repeated seed passed |
 | P0 gate | T01–T14 PASS; hosted seed requires private `DEMO_USER_PASSWORD`/`DEMO_USER_PASSWORDS`; T10 routine swap, T11 route cache, T13 GraphHopper, T15 NOT_APPLICABLE (P1 disabled) |
 | P1/P2 | Not started |
 
@@ -71,6 +71,8 @@ Revision 1.4: all seven feature branches merged; full stack integrated; CI green
 Revision 1.5: all ten PRs merged; full stack integrated with CSRF, HospitalDashboard, alternate offer hospital acceptance, hold timing, Supabase config; CI green on main; deployment config ready.
 
 Revision 1.6: P0 browser stabilization and CI run `48216903242` (7/7 jobs green) at `4980121`, followed by hosted credential hardening (`3b59040`: `DEMO_USER_PASSWORD`/`DEMO_USER_PASSWORDS`/`--rotate-passwords`, compiled bundle cleanup, `test_seed.py` 72/72 Pytest, 10/10 Vitest, 22/22 Playwright).
+
+Revision 1.7: Public self-service demo authentication and isolated shared workspace coordination on `feat/public-demo-auth` (from `258cc8ed`): Alembic migration `a4f9c2d1e8b3`, `DemoWorkspace` isolation, `GET /auth/demo/options` & `POST /auth/demo` (`CREW`/`HOSPITAL`/`DISPATCH`, never `ADMIN`), rate limits/caps/cleanup, `PublicDemoPanel` + shared workspace bar, 78/78 Pytest, 13/13 Vitest, 24/24 Playwright passing locally.
 
 
 ## Current autonomous handoff
