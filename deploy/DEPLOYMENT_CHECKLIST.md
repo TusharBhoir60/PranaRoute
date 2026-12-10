@@ -21,7 +21,9 @@ Use the [deployment guide](../docs/05-operations/DEPLOYMENT_GUIDE.md) for comman
 ## Hosted smoke
 
 - [ ] Open a role dashboard deep link. Verify demo labeling, authenticated data, session rehydration, and sign-out.
+- [ ] Confirm `PUBLIC_DEMO_AUTH_ENABLED=false` during migration (`a4f9c2d1e8b3`), verify private login/health, then enable `PUBLIC_DEMO_AUTH_ENABLED=true` deliberately with `TRUST_PROXY_HEADERS=true` and `TRUSTED_PROXY_CIDRS` configured.
 - [ ] Verify public demo entry creates an isolated workspace for Crew/Hospital/Dispatcher, supports shared-code coordination, isolates unrelated workspaces, and blocks `/admin` and `/simulation/*`.
+- [ ] Record failsafe rollback note: before downgrading schema or rolling back to a pre-workspace revision, set `PUBLIC_DEMO_AUTH_ENABLED=false` and run `python -m app.cli.purge_public_workspaces --all --confirm` + `--check --assert-clean`.
 - [ ] Check the session cookie attributes, protected writes with CSRF, and denial of an unauthorized origin and another facility's records.
 - [ ] Complete a synthetic multi-role journey from intake to handover and verify authoritative polling recovery.
 - [ ] Record failures, known limitations, reviewer, and rollback revision.

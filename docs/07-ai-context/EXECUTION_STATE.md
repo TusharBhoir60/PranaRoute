@@ -1,16 +1,16 @@
 # Execution state and resume checkpoint
 
-**Version:** 1.7 | **Date:** 2026-12-10 | **Status:** Public self-service demo authentication and isolated shared demo workspaces implemented on `feat/public-demo-auth` (branched from `main` `258cc8ed`) and verified locally across all backend, unit, config, migration, and full-stack Playwright checks.
+**Version:** 1.8 | **Date:** 2026-12-10 | **Status:** Public self-service demo authentication, workspace isolation, and post-review safeguards verified on `feat/public-demo-auth` (PR #14; CI run `48489153808` 7/7 green at `3e6bd5c`), ready to push final safeguards commit and await remote CI & owner review.
 
-**State:** IN_REVIEW (`feat/public-demo-auth` preparing PR against `main`). Preserves all P0 contracts, private password auth, cookie/CSRF/Origin enforcement, and non-admin restrictions while enabling self-service Crew/Hospital/Dispatcher workspaces with shareable join codes, bounded caps/rate limits, and bottom-up expiry cleanup. Local verification on PostgreSQL 14 passed: Ruff check/format (`69` files), `pytest` (`78/78`), `alembic check` + `downgrade -1` + `upgrade head` (`a4f9c2d1e8b3`) + repeated `app.cli.seed`, `deploy/check_config.py`, `docker compose config --quiet`, ESLint/`tsc --noEmit`/`vitest` (`13/13`), Vercel `VITE_DISABLE_WEBSOCKET=true` build (`0` `demo123` occurrences in `dist/`), and Playwright (`24/24`).
+**State:** IN_REVIEW (`feat/public-demo-auth`, [PR #14](https://github.com/TusharBhoir60/PranaRoute/pull/14)). Safeguards completed cleanly without disturbing P0/private behavior: PostgreSQL `pg_advisory_xact_lock` atomic active-workspace cap, right-to-left `TRUSTED_PROXY_CIDRS` IP resolution (no blind forwarded-header trust), configurable per-workspace incident cap & atomic multi-bucket mutation rate limits, `PUBLIC_DEMO_AUTH_ENABLED` defaulting `false` in `staging`/`production`, migration `downgrade()` refusal guard while public records exist, `app.cli.purge_public_workspaces`, and documented rollout/rollback sequence. Local verification on PostgreSQL 14 passed: Ruff (`70` files), `pytest` (`83/83`), Alembic check/downgrade/upgrade (`a4f9c2d1e8b3`) + repeated `seed` + purge `--check`, `deploy/check_config.py`, `docker compose config --quiet`, ESLint/`tsc`/`vitest` (`13/13`), Vercel build (`0` `demo123` in `dist/`), and Playwright (`24/24`).
 
 | Field | Current value |
 |---|---|
 | Active package | WP05 (DEV-028 P0 acceptance & release-hardening gate) |
-| Last verified CI | PR #13 run `48216903242` (`498012181676ac8b495a17139c6ac52abf2f7112`) — 7/7 jobs green |
+| Last verified CI | PR #14 run `48489153808` (`3e6bd5c`) — 7/7 jobs green (prior baseline PR #13 `48216903242`) |
 | Active branch / base | `feat/public-demo-auth` / `main` (`258cc8ed`) |
-| Latest local verification | Ruff clean (`69` files), `pytest` `78/78`, `vitest` `13/13`, `playwright` `24/24`, Alembic `a4f9c2d1e8b3` round-trip, `check_config.py` + `docker compose config --quiet` exit 0 |
-| Next authorized action | Commit, push `feat/public-demo-auth`, open PR against `main`, verify remote GitHub Actions CI, and await owner approval before merge or Supabase migration + Render/Vercel rollout |
+| Latest local verification | Ruff clean (`70` files), `pytest` `83/83`, `vitest` `13/13`, `playwright` `24/24`, Alembic `a4f9c2d1e8b3` round-trip + purge `--check`, `check_config.py` + `docker compose config --quiet` exit 0 |
+| Next authorized action | Commit safeguards, push `feat/public-demo-auth` to PR #14, verify remote GitHub Actions CI, and await owner approval before merge or Supabase migration + Render/Vercel rollout |
 | Submission URL | NOT_DEPLOYED |
 | Release mode | Full backend-connected mode with WebSocket + CSRF + snapshot recovery; hosted seed requires private `DEMO_USER_PASSWORD` / `DEMO_USER_PASSWORDS`; compiled frontend omits local password shortcuts |
 | Critical blockers | Live hosted deployment awaits owner release execution/sign-off (not executed in PR stabilization) |

@@ -1,6 +1,6 @@
 # PranaRoute — Current handoff and session transfer protocol
 
-**Version:** 1.8 | **Date:** 2026-12-10 | **Status:** Public self-service demo authentication and workspace isolation implemented on `feat/public-demo-auth` (from `main` `258cc8ed`): `78/78` backend Pytest tests, `13/13` Vitest tests, and `24/24` full-stack Playwright browser tests passing locally against real PostgreSQL. Pushing branch for PR creation and remote CI verification without modifying or deploying live hosted infrastructure.
+**Version:** 1.9 | **Date:** 2026-12-10 | **Status:** Public self-service demo authentication, workspace isolation, and post-review safeguards verified on `feat/public-demo-auth` (PR #14; CI run `48489153808` 7/7 green at `3e6bd5c`): `83/83` backend Pytest tests, `13/13` Vitest tests, and `24/24` Playwright full-stack browser tests passing locally against real PostgreSQL. Pushing final safeguards commit to PR #14 without modifying or deploying live hosted infrastructure.
 
 ## 1. Current state
 
@@ -9,11 +9,11 @@ The repository runs end-to-end against real PostgreSQL and FastAPI with producti
 | Field | Current value |
 |---|---|
 | Active milestone | MS05 — P0 acceptance & release-hardening gate (`IN_REVIEW`) |
-| Next candidate | Push to PR #13, verify final remote CI (PostgreSQL 16), and merge after maintainer review before manual hosted rollout |
+| Next candidate | Push safeguards commit to PR #14, verify final remote CI (PostgreSQL 16), and await owner approval before merge or hosted Supabase migration + Render/Vercel rollout (`PUBLIC_DEMO_AUTH_ENABLED=false` during rollout until explicitly enabled) |
 | Mode | QA / REVIEW |
 | Branch / base | `feat/public-demo-auth` / `main` (`258cc8ed`) |
 | Owner | Autonomous engineering takeover; owner approval required before merge or hosted migration/deploy |
-| Runtime/test evidence | Local (`feat/public-demo-auth`): `pytest` → `78/78` passed, `vitest` → `13/13` passed, `playwright` → `24/24` passed, Alembic `a4f9c2d1e8b3` round-trip + repeated seed passed |
+| Runtime/test evidence | PR #14 CI `48489153808` (`3e6bd5c`): 7/7 green; Local safeguards run: `pytest` → `83/83` passed, `vitest` → `13/13` passed, `playwright` → `24/24` passed, Alembic `a4f9c2d1e8b3` round-trip + purge `--check` + repeated seed passed |
 | P0 gate | T01–T14 PASS; hosted seed requires private `DEMO_USER_PASSWORD`/`DEMO_USER_PASSWORDS`; T10 routine swap, T11 route cache, T13 GraphHopper, T15 NOT_APPLICABLE (P1 disabled) |
 | P1/P2 | Not started |
 
@@ -72,7 +72,9 @@ Revision 1.5: all ten PRs merged; full stack integrated with CSRF, HospitalDashb
 
 Revision 1.6: P0 browser stabilization and CI run `48216903242` (7/7 jobs green) at `4980121`, followed by hosted credential hardening (`3b59040`: `DEMO_USER_PASSWORD`/`DEMO_USER_PASSWORDS`/`--rotate-passwords`, compiled bundle cleanup, `test_seed.py` 72/72 Pytest, 10/10 Vitest, 22/22 Playwright).
 
-Revision 1.7: Public self-service demo authentication and isolated shared workspace coordination on `feat/public-demo-auth` (from `258cc8ed`): Alembic migration `a4f9c2d1e8b3`, `DemoWorkspace` isolation, `GET /auth/demo/options` & `POST /auth/demo` (`CREW`/`HOSPITAL`/`DISPATCH`, never `ADMIN`), rate limits/caps/cleanup, `PublicDemoPanel` + shared workspace bar, 78/78 Pytest, 13/13 Vitest, 24/24 Playwright passing locally.
+Revision 1.7: Public self-service demo authentication and isolated shared workspace coordination on `feat/public-demo-auth` (PR #14, CI run `48489153808` 7/7 green at `3e6bd5c`): Alembic migration `a4f9c2d1e8b3`, `DemoWorkspace` isolation, `GET /auth/demo/options` & `POST /auth/demo` (`CREW`/`HOSPITAL`/`DISPATCH`, never `ADMIN`), rate limits/caps/cleanup, `PublicDemoPanel` + shared workspace bar, 78/78 Pytest, 13/13 Vitest, 24/24 Playwright.
+
+Revision 1.8: Post-review public-access safeguards on `feat/public-demo-auth` (PR #14): `pg_advisory_xact_lock` atomic workspace cap concurrency protection, right-to-left `TRUSTED_PROXY_CIDRS` client IP extraction, configurable per-workspace incident cap & atomic multi-bucket mutation rate limits, `PUBLIC_DEMO_AUTH_ENABLED=false` default under `staging`/`production`, migration `downgrade()` live-data refusal guard & `app.cli.purge_public_workspaces`, and updated rollout/rollback runbook (`83/83` Pytest, `13/13` Vitest, `24/24` Playwright).
 
 
 ## Current autonomous handoff

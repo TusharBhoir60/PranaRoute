@@ -30,6 +30,10 @@ assert render["healthCheckPath"] == "/health"
 assert render_env["PYTHON_VERSION"].startswith("3.12.")
 assert render_env["DEMO_MODE"] == "true"
 assert render_env["APP_ENV"] in ("staging", "production")
+assert render_env["PUBLIC_DEMO_AUTH_ENABLED"] == "false"
+assert render_env["PUBLIC_DEMO_MAX_INCIDENTS_PER_WORKSPACE"] == "25"
+assert render_env["TRUST_PROXY_HEADERS"] == "true"
+assert "TRUSTED_PROXY_CIDRS" in render_env
 assert "DEMO_USER_PASSWORD" not in render_env and "DEMO_USER_PASSWORDS" not in render_env
 assert render.get("rootDir", ".") == "."
 assert "--workers 1" in render["startCommand"]
